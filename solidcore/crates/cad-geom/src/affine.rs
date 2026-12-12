@@ -520,6 +520,16 @@ pub fn eased_pose(from: &Matrix, to: &Matrix, centre: [f64; 3], t: f64) -> Matri
     ]
 }
 
+/// The point the plane similarity `q -> (c·q.x - s·q.y, s·q.x + c·q.y) + shift` takes to `p`: moved
+/// back, turned back and scaled back. `c` and `s` are the cosine and sine of its turn, each times its
+/// scale, so `c² + s²` is the scale squared. Not finite when that is 0 or a number is not finite.
+#[must_use]
+pub fn similarity_preimage(c: f64, s: f64, shift: cad_values::Vec2, p: cad_values::Vec2) -> cad_values::Vec2 {
+    let (x, y) = (p.x - shift.x, p.y - shift.y);
+    let inverse_scale2 = 1.0 / (c * c + s * s);
+    cad_values::Vec2::new((c * x + s * y) * inverse_scale2, (c * y - s * x) * inverse_scale2)
+}
+
 #[cfg(test)]
 mod eased_pose_tests {
     use super::*;
