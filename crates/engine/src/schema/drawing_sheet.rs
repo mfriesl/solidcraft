@@ -168,6 +168,12 @@ pub struct SheetSettings {
     /// `"0.5"`, `"0.7"`, `"1"`, `"1.4"` or `"2"`; `null` for the drawing's. A view may choose another.
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     pub line_group: Option<Option<super::drawing_view::LineGroupParam>>,
+    /// Its own line weights by layer (`visible`, `hidden`, `tangent`, `centre`, `dimension`,
+    /// `section_line`, `hatching`, `section_outline`, `sketch`), over the drawing's: each a width in millimetres from
+    /// 0.05 to 2.11, text with `mm`, `in` or `"`, or `null` to follow the drawing's; `null` for all.
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Value")]
+    pub line_weights: Option<Value>,
     /// The component it documents, `{"source": id, "component": id}` (component 0, the
     /// default, is the design itself), or `null` for none.
     #[serde(default, deserialize_with = "documents", skip_serializing_if = "Option::is_none")]

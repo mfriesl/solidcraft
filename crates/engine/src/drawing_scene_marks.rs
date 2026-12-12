@@ -11,7 +11,7 @@ use solidcraft_doc::drawing::auto_marks::{
 use solidcraft_doc::drawing::view::ResolvedView;
 use solidcraft_feature_drawing::{detail_window, drawing_centre_mark};
 use solidcraft_geom::drawing_view::ViewFrame;
-use solidcraft_geom::paper::line::{LineGroup, LineKind};
+use solidcraft_geom::paper::line::{LineGroup, LineKind, Pen, Pens};
 use solidcraft_geom::paper::{Dashes, Group, Item, ObjectKind};
 use solidcraft_geom::prelude::*;
 
@@ -23,13 +23,10 @@ use crate::{Result, Session};
 // Paper millimetres, independent of view scale.
 const AUTO_OVERSHOOT_MM: f64 = 2.0;
 
-fn view_line_group(drawing: &Drawing, view: u64) -> LineGroup {
-    drawing.resolve_view(view).map(|resolved| resolved.line_group.value).unwrap_or_else(|_| {
-        drawing
-            .view(view)
-            .and_then(|v| drawing.sheets.iter().find(|sheet| sheet.id == v.sheet))
-            .and_then(|sheet| sheet.line_group)
-            .unwrap_or(drawing.line_group)
+fn view_pens(drawing: &Drawing, view: u64) -> Pens {
+    drawing.resolve_view(view).map(|resolved| resolved.pens()).unwrap_or_else(|_| match drawing.view(view) {
+        Some(v) => drawing.sheet_pens(v.sheet),
+        None => Pens::new(drawing.line_group, drawing.line_weights),
     })
 }
 fn apart_why(apart: &str) -> String {
@@ -80,12 +77,13 @@ pub(super) fn groups(
                 .view(id)
                 .and_then(|view| drawing.sheets.iter().find(|sheet| sheet.id == view.sheet))
                 .is_some_and(|sheet| is_iso_a_sheet(sheet));
-            (id, (drawing_view::unsupported_centre_view(drawing, id), view_line_group(drawing, id), iso))
+            (id, (drawing_view::unsupported_centre_view(drawing, id), view_pens(drawing, id), iso))
         })
         .collect();
     let mut groups = gdt;
     for (i, mark) in marks.into_iter().enumerate() {
-        let (apart, line_group, iso) = view_info.get(&mark.view).copied().unwrap_or((None, drawing.line_group, false));
+        let (apart, line_group, iso) =
+            view_info.get(&mark.view).copied().unwrap_or((None, Pens::new(drawing.line_group, drawing.line_weights), false));
         let result = if let Some(apart) = apart {
             Err(format!("centre annotations on {apart} are not supported yet"))
         } else {
@@ -111,7 +109,8 @@ pub(super) fn groups(
         groups.push(Mark { object: mark.id, view: mark.view, kind: ObjectKind::CentreMark, group, why });
     }
     for (i, line) in lines.into_iter().enumerate() {
-        let (apart, line_group, iso) = view_info.get(&line.view).copied().unwrap_or((None, drawing.line_group, false));
+        let (apart, line_group, iso) =
+            view_info.get(&line.view).copied().unwrap_or((None, Pens::new(drawing.line_group, drawing.line_weights), false));
         let result = if let Some(apart) = apart {
             Err(format!("centre annotations on {apart} are not supported yet"))
         } else {
@@ -182,7 +181,7 @@ pub(super) fn groups(
                 .filter(|(_, dropped)| !**dropped)
                 .map(|(mark, _)| {
                     let centre = frame.to_paper(view.basis.to_world(mark.center)) + *at;
-                    let result = group(*id, centre, mark.radius * frame.scale().factor(), AUTO_OVERSHOOT_MM, view.line_group.value, iso);
+                    let result = group(*id, centre, mark.radius * frame.scale().factor(), AUTO_OVERSHOOT_MM, view.pens(), iso);
                     automatic(*id, result.map_err(|e| e.to_string()))
                 })
                 .collect();
@@ -194,10 +193,7 @@ pub(super) fn groups(
                     continue;
                 }
                 let centre = frame.to_paper(view.basis.to_world(circle.center)) + *at;
-                out.push(automatic(
-                    *id,
-                    Ok(bolt_circle_group(*id, centre, circle.diameter / 2.0 * frame.scale().factor(), view.line_group.value, iso)),
-                ));
+                out.push(automatic(*id, Ok(bolt_circle_group(*id, centre, circle.diameter / 2.0 * frame.scale().factor(), view.pens(), iso))));
             }
             // The centre line of each round feature the view sees from the side, kept unless one of
             // its rims is excluded.
@@ -206,7 +202,7 @@ pub(super) fn groups(
                 let drawn = drawing_centre_mark::centre_line(a, b, AUTO_OVERSHOOT_MM).map(|segment| Group {
                     object: *id,
                     kind: ObjectKind::CentreMark,
-                    items: vec![stroke(segment, view.line_group.value, iso)],
+                    items: vec![stroke(segment, view.pens(), iso)],
                 });
                 out.push(automatic(*id, drawn.map_err(|e| e.to_string())));
             }
@@ -355,7 +351,8 @@ fn scan(shown: &ShownSet, view: &ResolvedView) -> Result<(Vec<CircularEdge>, Vec
 }
 
 /// The common paper construction for manual marks and later automatic marks.
-pub(super) fn group(id: u64, centre: Vec2, radius: f64, overshoot: f64, line_group: LineGroup, iso: bool) -> Result<Group> {
+pub(super) fn group(id: u64, centre: Vec2, radius: f64, overshoot: f64, line_group: impl Into<Pens>, iso: bool) -> Result<Group> {
+    let line_group = line_group.into();
     let lines = drawing_centre_mark::strokes(centre, radius, overshoot).map_err(|e| bad(CMD, e.to_string()))?;
     let items = lines.into_iter().map(|line| stroke(line, line_group, iso)).collect();
     Ok(Group { object: id, kind: ObjectKind::CentreMark, items })
@@ -364,9 +361,10 @@ pub(super) fn group(id: u64, centre: Vec2, radius: f64, overshoot: f64, line_gro
 /// The pitch circle of a bolt pattern as a chain-dashed stroke of two half circles, `radius`
 /// paper millimetres about `centre`, each with a long dash centred at its middle. A radius that is
 /// not finite and positive has no strokes.
-pub(super) fn bolt_circle_group(id: u64, centre: Vec2, radius: f64, line_group: LineGroup, iso: bool) -> Group {
+pub(super) fn bolt_circle_group(id: u64, centre: Vec2, radius: f64, line_group: impl Into<Pens>, iso: bool) -> Group {
     use std::f64::consts::PI;
-    let d = LineKind::Centre.width_mm(line_group);
+    let pens = line_group.into();
+    let (d, line_group) = (pens.width_mm(Pen::Centre), pens.group);
     let mut items = Vec::new();
     if centre.is_finite() && radius.is_finite() && radius > 0.0 {
         for start in [0.0, PI] {
@@ -377,10 +375,10 @@ pub(super) fn bolt_circle_group(id: u64, centre: Vec2, radius: f64, line_group: 
     Group { object: id, kind: ObjectKind::CentreMark, items }
 }
 
-fn stroke(line: cad_values::Seg2, line_group: LineGroup, iso: bool) -> Item {
+fn stroke(line: cad_values::Seg2, pens: Pens, iso: bool) -> Item {
     let (a, b) = (line.start(), line.end());
     let length = solidcraft_feature_drawing::ops::paper_gaps::straight_length([a.x, a.y], [b.x, b.y]);
-    let d = LineKind::Centre.width_mm(line_group);
+    let (d, line_group) = (pens.width_mm(Pen::Centre), pens.group);
     Item::Stroke { path: vec![line], closed: false, width_mm: d, pattern: Some(chain(length, line_group, iso)) }
 }
 

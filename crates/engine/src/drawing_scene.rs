@@ -97,7 +97,7 @@ use solidcraft_geom::cell::{Part, Projection};
 use solidcraft_geom::drawing_detail::{Boundary, Shape};
 use solidcraft_geom::drawing_sheet::{PaperSize, SheetSize};
 use solidcraft_geom::drawing_view::{Scale, ViewFrame, is_paper_coordinate};
-use solidcraft_geom::paper::line::{LineGroup, LineKind};
+use solidcraft_geom::paper::line::{LineGroup, LineKind, Pen, Pens};
 use solidcraft_geom::paper::text::{Font, TextRun, font_in};
 use solidcraft_geom::paper::{Dashes, DrawnFor, Group, Item, MAX_COORDINATE_MM, MAX_RECORDS, ObjectKind, Picture, Scene, check_path};
 use solidcraft_geom::pixel_grid::{GridWindow, PixelGrid, PixelGridError};
@@ -968,7 +968,7 @@ fn built_sheet(
     // the session its view drew from.
     let frames: BTreeMap<u64, ViewFrame> = assembly.placed.iter().map(|(view, (frame, _))| (*view, *frame)).collect();
     let wanted = dimensions_on(drawing, on.iter().map(|(id, ..)| *id));
-    let group = |view: u64| on.binary_search_by_key(&view, |(id, ..)| *id).ok().and_then(|at| on.get(at)).map(|(_, v, _)| v.line_group.value);
+    let group = |view: u64| on.binary_search_by_key(&view, |(id, ..)| *id).ok().and_then(|at| on.get(at)).map(|(_, v, _)| v.pens());
     let boxes: Vec<_> = drawn.iter().map(|(id, centre, lines, _)| (*id, *centre, lines.boundary)).collect();
     let near = all_neighbours(drawing, &boxes);
     let shape = |view: u64| {
@@ -1217,13 +1217,15 @@ fn draw_sketch(s: &Session, drawing: &Drawing, record: &SheetSketch) -> DrawnSke
     let id = record.id;
     let sheet = drawing.sketch_sheet(record);
     let view = record.owner.view();
-    let line_group = match view {
-        Some(view) => drawing.resolve_view(view).ok().map(|resolved| resolved.line_group.value),
-        None => drawing.sheets.iter().find(|on| Some(on.id) == sheet).and_then(|on| on.line_group),
+    let pens = match view {
+        Some(view) => drawing.resolve_view(view).ok().map(|resolved| resolved.pens()),
+        None => sheet.map(|sheet| drawing.sheet_pens(sheet)),
     };
-    let width_mm = LineKind::Visible.width_mm(line_group.unwrap_or(drawing.line_group));
-    let result =
-        drawing.solve_sheet_sketch(&s.doc, id).map_err(|e| bad(CMD, e.to_string())).and_then(|solved| sketch::paper_group(&solved, width_mm));
+    let pens = pens.unwrap_or_else(|| Pens::new(drawing.line_group, drawing.line_weights));
+    let result = drawing
+        .solve_sheet_sketch(&s.doc, id)
+        .map_err(|e| bad(CMD, e.to_string()))
+        .and_then(|solved| sketch::paper_group_by_curve(&solved, |curve| record.weights.of(curve).width_mm(&pens)));
     match result {
         Ok(group) => DrawnSketch { group: Some(group), status: SketchStatus::Drawn, view },
         Err(e) => DrawnSketch {
@@ -1577,7 +1579,7 @@ fn draw(
     let phantom = LineRequest { hidden: false, reference_hidden: false, ..request };
     let overlaid = |(from, set): &(&Session, ShownSet)| -> Result<Vec<Item>> {
         let lines = crate::drawing_view::lines(from, set, &frame, &phantom, &mut PreparedBodies::default(), CMD)?;
-        Ok(crate::drawing_view::phantom_items(&lines, view.line_group.value))
+        Ok(crate::drawing_view::phantom_items(&lines, view.pens()))
     };
     // A detail view shows only its region: its boundary is the region's.
     let around = view.detail.map_or(around, |region| region.shape().bounds());
@@ -1592,13 +1594,13 @@ fn draw(
         let outlines = if styles.display == VisualStyle::Shaded {
             Vec::new()
         } else {
-            wall_outlines(s, &set, &frame, &request, &hatched.wall_edges, view.line_group.value)?
+            wall_outlines(s, &set, &frame, &request, &hatched.wall_edges, view.pens())?
         };
         Ok((lines, rect, hatched, phantom, outlines))
     });
     match lines {
         Ok((lines, rect, hatched, phantom, outlines)) => {
-            let (mut group, mut drew) = paper_lines(&lines, id, view.line_group.value);
+            let (mut group, mut drew) = paper_lines(&lines, id, view.pens());
             // These edges bound the hatched material but have no surviving model edge to pick.
             drew.extend(std::iter::repeat_n(None, outlines.len()));
             group.items.extend(outlines);
@@ -1619,7 +1621,7 @@ fn draw(
             };
             // With its border, it draws its window's outline round itself, thin, as its parent draws it.
             if let Some(window) = window.filter(|_| view.border) {
-                let width_mm = LineKind::Thin.width_mm(view.line_group.value);
+                let width_mm = view.pens().width_mm(Pen::Dimension);
                 group.items.push(Item::Stroke { path: window.path(), closed: true, width_mm, pattern: None });
                 drew.push(None);
             }
@@ -1629,7 +1631,7 @@ fn draw(
                     Ok(map) => map,
                     Err(e) => return none(Status::Failed(e.to_string())),
                 };
-                let (shortened, drew) = match cut_to_breaks(&group, &drew, &frame, &map, view.line_group.value, request.chord_mm) {
+                let (shortened, drew) = match cut_to_breaks(&group, &drew, &frame, &map, view.pens(), request.chord_mm) {
                     Ok(cut) => cut,
                     Err(why) => return none(Status::Failed(why)),
                 };
@@ -1645,7 +1647,7 @@ fn draw(
             // The pictures, then the hatching, go under the strokes, so the owners start with one empty
             // entry for each.
             let mut under = picture_items(id, &view_parts(&set, styles), rect, window.map(detail_window::to_clip));
-            under.extend(hatch_items(&hatched.bodies, view.line_group.value));
+            under.extend(hatch_items(&hatched.bodies, view.pens()));
             let owner = |at: usize| lines.lines.get(at).map(|line| (line.shown, line.source));
             let items = std::iter::repeat_n(None, under.len()).chain(drew.into_iter().map(|at| at.and_then(owner))).collect();
             group.items.splice(0..0, under);
@@ -1769,14 +1771,8 @@ fn simplify_line_run(pts: &[Vec2], tol: f64) -> Vec<Vec2> {
 
 /// A wall on the cutting plane can merge with the surrounding cut face. Draw its lost
 /// outline on the face. A body shown uncut can still stand in front of that face.
-fn wall_outlines(
-    s: &Session,
-    set: &ShownSet,
-    frame: &ViewFrame,
-    request: &LineRequest,
-    edges: &[(Plane, Seg2)],
-    group: LineGroup,
-) -> Result<Vec<Item>> {
+fn wall_outlines(s: &Session, set: &ShownSet, frame: &ViewFrame, request: &LineRequest, edges: &[(Plane, Seg2)], pens: Pens) -> Result<Vec<Item>> {
+    let group = pens.group;
     use crate::mesh_lines::{self, Ask, Part, View};
 
     if edges.is_empty() {
@@ -1789,7 +1785,7 @@ fn wall_outlines(
         .filter_map(|b| set.body(b))
         .map(|b| b.name.as_str())
         .collect();
-    let visible_width = LineKind::Visible.width_mm(group);
+    let visible_width = pens.width_mm(Pen::Visible);
     if occluders.is_empty() {
         return Ok(edges
             .iter()
@@ -1820,7 +1816,7 @@ fn wall_outlines(
         .into_iter()
         .filter(|run| !run.hidden || request.hidden)
         .map(|run| {
-            let kind = if run.hidden { LineKind::Hidden } else { LineKind::Visible };
+            let (kind, pen) = if run.hidden { (LineKind::Hidden, Pen::Hidden) } else { (LineKind::Visible, Pen::Visible) };
             let path = run
                 .points
                 .windows(2)
@@ -1830,7 +1826,7 @@ fn wall_outlines(
                 })
                 .collect();
             let pattern = kind.dashes_mm(group).map(|d| Dashes { lengths_mm: d.to_vec(), phase_mm: 0.0 });
-            Item::Stroke { path, closed: false, width_mm: kind.width_mm(group), pattern }
+            Item::Stroke { path, closed: false, width_mm: pens.width_mm(pen), pattern }
         })
         .collect())
 }
@@ -1860,7 +1856,7 @@ fn cut_to_breaks(
     drew: &[Option<usize>],
     frame: &ViewFrame,
     map: &solidcraft_geom::drawing_break::BreakMap,
-    line_group: LineGroup,
+    pens: Pens,
     chord_mm: f64,
 ) -> std::result::Result<(Group, Vec<Option<usize>>), String> {
     use solidcraft_feature_drawing::view_break;
@@ -1894,7 +1890,7 @@ fn cut_to_breaks(
         return Err("the breaks remove the whole view".into());
     }
     for marker in view_break::end_markers(frame, map, &retained).map_err(|e| e.to_string())? {
-        items.push(Item::Stroke { path: view_break::zigzag(marker), closed: false, width_mm: LineKind::Visible.width_mm(line_group), pattern: None });
+        items.push(Item::Stroke { path: view_break::zigzag(marker), closed: false, width_mm: pens.width_mm(Pen::Visible), pattern: None });
         owners.push(None);
     }
     Ok((Group { object: group.object, kind: group.kind, items }, owners))
@@ -1928,7 +1924,7 @@ pub fn validate_broken_view(s: &Session, candidate: &Drawing, id: u64) -> Result
             && let (Some(original), Some(frame)) = (original, entry.drawn.frame.as_ref())
         {
             let chord_mm = entry.drawn.chord_mm.unwrap_or(CHORD_MM);
-            let (cut, _) = cut_to_breaks(original, &[], frame, &map, view.line_group.value, chord_mm).map_err(|why| bad(COMMAND, why))?;
+            let (cut, _) = cut_to_breaks(original, &[], frame, &map, view.pens(), chord_mm).map_err(|why| bad(COMMAND, why))?;
             // What `draw` refuses after the cut is refused here too, so a saved break never draws as failed.
             let cut = if cut.records() > MAX_RECORDS { simplify_view_group(&cut, chord_mm) } else { cut };
             if cut.records() > MAX_RECORDS {
@@ -1949,11 +1945,23 @@ pub fn validate_broken_view(s: &Session, candidate: &Drawing, id: u64) -> Result
 }
 /// A section view's hatching as paper items: each filled body's cut faces painted solid, then each
 /// other body's hatch lines, thin, each its own stroke.
-fn hatch_items(hatched: &[crate::drawing_view::BodyHatch], group: LineGroup) -> Vec<Item> {
-    let width_mm = LineKind::Thin.width_mm(group);
+/// With a `section_outline` weight (#25625), each cut face's outline follows, a closed stroke at
+/// that width round each of its loops: under the view's own edges, which it shows past on each side.
+fn hatch_items(hatched: &[crate::drawing_view::BodyHatch], pens: Pens) -> Vec<Item> {
+    let width_mm = pens.width_mm(Pen::Hatching);
     let fills = hatched.iter().filter(|h| h.filled).flat_map(|h| h.regions.iter().cloned().map(|region| Item::Fill { region }));
     let strokes = hatched.iter().flat_map(|h| &h.strokes).map(|seg| Item::Stroke { path: vec![*seg], closed: false, width_mm, pattern: None });
-    fills.chain(strokes).collect()
+    let outline_mm = pens.weights.section_outline.map(|weight| weight.get());
+    let loops = hatched.iter().flat_map(|h| &h.regions).flat_map(|region| std::iter::once(&region.outer).chain(&region.holes));
+    let outlines = outline_mm.into_iter().flat_map(|width_mm| {
+        loops.clone().filter(|ring| !ring.segs.is_empty()).map(move |ring| Item::Stroke {
+            path: ring.segs.clone(),
+            closed: true,
+            width_mm,
+            pattern: None,
+        })
+    });
+    fills.chain(strokes).chain(outlines).collect()
 }
 
 /// Flat pattern view `id`, drawing as `view` does, of its body's flat `of` ([`crate::drawing_view::flat`]):
@@ -1987,7 +1995,7 @@ fn draw_flat(s: &Session, id: u64, view: &DrawnView, of: &FlatOf) -> Drawn {
         Ok(frame) => frame,
         Err(e) => return none(Status::Failed(reason(e))),
     };
-    let mut group = crate::drawing_view::flat_group(&flat, &frame, id, view.line_group.value);
+    let mut group = crate::drawing_view::flat_group(&flat, &frame, id, view.pens());
     // Its bend notes, written along their bend lines as the flat DXF writes them.
     let mut fonts = Vec::new();
     if let Some(noted) = &view.bend_notes {
@@ -2052,7 +2060,7 @@ fn draw_dimensions<'a>(
     mut sessions: Option<&mut ViewSessions>,
     d: &Drawing,
     wanted: &[Annotation],
-    frame: impl Fn(u64) -> Option<(ViewFrame, LineGroup)>,
+    frame: impl Fn(u64) -> Option<(ViewFrame, Pens)>,
     shape: impl Fn(u64) -> ViewShape<'a>,
     wait: bool,
 ) -> Vec<DrawnDimension> {
@@ -2165,7 +2173,7 @@ fn drawn_notes(
     sessions: Option<&mut ViewSessions>,
     d: &Drawing,
     notes: &[&Arc<Note>],
-    frame: &impl Fn(u64) -> Option<(ViewFrame, LineGroup)>,
+    frame: &impl Fn(u64) -> Option<(ViewFrame, Pens)>,
     lettering: &PaperFonts,
 ) -> Vec<DrawnDimension> {
     if notes.is_empty() {
@@ -2202,7 +2210,7 @@ fn drawn_notes(
         let text = note_text(s, d, note, tree);
         let tips = crate::drawing_note_paper::note_tips(s, d, note, resolved, &frame, "drawing.scene");
         // Centred on the view, as its frame is: the scene moves it to the view's centre.
-        let paper = crate::drawing_note_paper::note_group(note, &text, &tips, LineKind::Thin.width_mm(group), lettering);
+        let paper = crate::drawing_note_paper::note_group(note, &text, &tips, group.width_mm(Pen::Dimension), lettering);
         DrawnDimension { group: Some(Arc::new(paper.group)), fonts: paper.fonts, why: paper.why, pending: paper.pending, ..base }
     };
     notes.iter().enumerate().map(|(at, note)| one(at, note, &mut tree)).collect()
@@ -2226,7 +2234,7 @@ fn drawn_balloons(
     sessions: Option<&mut ViewSessions>,
     d: &Drawing,
     balloons: &[&Arc<Balloon>],
-    frame: &impl Fn(u64) -> Option<(ViewFrame, LineGroup)>,
+    frame: &impl Fn(u64) -> Option<(ViewFrame, Pens)>,
     lettering: &PaperFonts,
 ) -> Vec<DrawnDimension> {
     if balloons.is_empty() {
@@ -2263,7 +2271,7 @@ fn drawn_balloons(
         let (Some(resolved), Some((frame, group))) = (resolved, frame(view)) else { return DrawnDimension { row: Some(row), ..base } };
         let tip = balloon.tip.map(Vec2::from).or_else(|| resolved.point.map(|p| frame.to_paper(p)));
         // Centred on the view, as its frame is: the scene moves it to the view's centre.
-        let paper = crate::drawing_balloon_paper::balloon_group(balloon, row.item(), tip, LineKind::Thin.width_mm(group), lettering);
+        let paper = crate::drawing_balloon_paper::balloon_group(balloon, row.item(), tip, group.width_mm(Pen::Dimension), lettering);
         let why = base.why.clone().or(paper.why);
         DrawnDimension {
             row: Some(row),
@@ -2412,7 +2420,7 @@ struct DetailMark {
     parent: u64,
     boundary: Boundary,
     scale: Scale,
-    line_group: LineGroup,
+    pens: Pens,
     letter: Group,
     fonts: Vec<Font>,
     half: Vec2,
@@ -2424,7 +2432,7 @@ struct DetailMark {
 struct SectionCut {
     parent: u64,
     line: CuttingLine,
-    line_group: LineGroup,
+    pens: Pens,
     letter: Group,
     fonts: Vec<Font>,
     half: Vec2,
@@ -2456,15 +2464,17 @@ fn labels_on(d: &Drawing, view: &View, sheet: u64) -> bool {
 /// piece, as wide as a visible edge, at each end and at each turn. An end's piece runs one long dash
 /// of the chain along the line; a turn's piece runs half a long dash along each of its two segments.
 /// No piece runs past the middle of its segment, so the pieces of a short segment never overlap.
-fn cutting_line_strokes(points: &[Vec2], group: LineGroup) -> Vec<Item> {
+fn cutting_line_strokes(points: &[Vec2], pens: Pens) -> Vec<Item> {
+    let group = pens.group;
     let segs: Vec<Seg2> = points.windows(2).map(|w| Seg2::Line { a: w[0], b: w[1] }).collect();
     let length: f64 = segs.iter().map(Seg2::length).sum();
-    let thin = LineKind::Thin.width_mm(group);
+    let thin = pens.width_mm(Pen::SectionLine);
     let pattern = Some(crate::drawing_view::chain_line(1, group, length));
     let mut items = vec![Item::Stroke { path: segs.clone(), closed: false, width_mm: thin, pattern }];
-    // The long dash of the chain above: 24 widths of the narrow line.
-    let long = 24.0 * thin;
-    let wide = LineKind::Visible.width_mm(group);
+    // The long dash of the chain above: 24 widths of the line group's narrow line.
+    let long = 24.0 * LineKind::Thin.width_mm(group);
+    // The ends and turns: twice the cutting line's width, a visible edge's in the line group's own.
+    let wide = 2.0 * thin;
     // The point `along` mm from `from` towards `to`, never past the segment's middle.
     let toward = |from: Vec2, to: Vec2, along: f64| {
         let d = to - from;
@@ -2534,7 +2544,7 @@ fn detail_mark(d: &Drawing, view: u64, cap_mm: f64, fonts: &PaperFonts) -> Optio
         parent: *parent,
         boundary: boundary.geometry().ok()?,
         scale: resolved.scale.value,
-        line_group: resolved.line_group.value,
+        pens: resolved.pens(),
         letter: paper.group,
         fonts: paper.fonts,
         half,
@@ -2550,8 +2560,7 @@ fn section_cut(d: &Drawing, view: u64, cap_mm: f64, fonts: &PaperFonts) -> Optio
     let label = record.label.as_ref().filter(|label| label.shown && label.show_letter)?;
     let resolved = d.resolve_view(view).ok()?;
     let (paper, half) = crate::drawing_note_paper::label_group(view, &label.letter, cap_mm, fonts);
-    let cut =
-        SectionCut { parent: *parent, line: line.clone(), line_group: resolved.line_group.value, letter: paper.group, fonts: paper.fonts, half };
+    let cut = SectionCut { parent: *parent, line: line.clone(), pens: resolved.pens(), letter: paper.group, fonts: paper.fonts, half };
     Some((cut, paper.pending))
 }
 
@@ -2601,7 +2610,7 @@ pub(crate) fn label_box(s: &Session, sessions: &mut ViewSessions, d: &Drawing, i
             let ordinate = |a: &Annotation| matches!(a, Annotation::Dimension(r) if matches!(r.kind, DimensionKind::Ordinate { .. }));
             let lines = if wanted.iter().any(ordinate) { view_shape_now(s, d, id) } else { None };
             let shape = |_| ShapeNow::shape(lines.as_ref());
-            let drawn = draw_dimensions(s, Some(sessions), d, &wanted, |_| Some((frame?, view.line_group.value)), shape, false);
+            let drawn = draw_dimensions(s, Some(sessions), d, &wanted, |_| Some((frame?, view.pens())), shape, false);
             drawn.iter().filter_map(|one| Some(group_bounds(one.group.as_deref()?, &one.fonts))).collect()
         }
         _ => Vec::new(),
@@ -2614,7 +2623,8 @@ pub(crate) fn label_box(s: &Session, sessions: &mut ViewSessions, d: &Drawing, i
 /// How wide a note or a revision tag on sheet `at` of `d` draws its lines: its sheet's line group's
 /// thin lines, or the drawing's.
 pub(crate) fn sheet_note_line_mm(d: &Drawing, at: usize) -> f64 {
-    LineKind::Thin.width_mm(d.sheets.get(at).and_then(|one| one.line_group).unwrap_or(d.line_group))
+    let pens = d.sheets.get(at).map_or(Pens::new(d.line_group, d.line_weights), |one| d.sheet_pens(one.id));
+    pens.width_mm(Pen::Dimension)
 }
 
 /// The dimensions, the notes and the balloons of `views` of `d`, by view and id.
@@ -2857,7 +2867,7 @@ impl Assembly {
         let Some((frame, centre)) = self.placed.get(&mark.parent).copied() else { return };
         let Ok(detail) = solidcraft_geom::drawing_detail::Detail::new(&frame, mark.boundary, mark.scale, Vec2::ZERO) else { return };
         let Ok(anchor) = detail.label_anchor(MARK_DIRECTION, MARK_GAP_MM) else { return };
-        let width_mm = LineKind::Thin.width_mm(mark.line_group);
+        let width_mm = mark.pens.width_mm(Pen::Dimension);
         let mut items = vec![Item::Stroke { path: detail.outline(), closed: true, width_mm, pattern: None }];
         // The letter's middle a half its size further out, so its nearest corner meets the gap.
         let out = Vec2::from_angle(MARK_DIRECTION);
@@ -2881,8 +2891,8 @@ impl Assembly {
         let map = frame.paper_map();
         let points: Vec<Vec2> = cut.line.points().iter().map(|p| map.apply(*p)).collect();
         let (Some(first), Some(last)) = (points.first(), points.last()) else { return };
-        let width_mm = LineKind::Thin.width_mm(cut.line_group);
-        let mut items = cutting_line_strokes(&points, cut.line_group);
+        let width_mm = cut.pens.width_mm(Pen::SectionLine);
+        let mut items = cutting_line_strokes(&points, cut.pens);
         // The arrows' way on paper: the line's own arrows' way, carried through the parent's map,
         // a unit vector by hand (the paper's own arithmetic, no kernel geometry). Nothing to point
         // when the map folds the way onto a point.
@@ -4865,7 +4875,7 @@ impl ViewJob {
         }
         let shows = SourceKey::of(&shown, overlays.iter().map(|overlay| overlay.as_ref().map(|(_, set)| set).map_err(|why| *why)));
         // The view's dimensions and notes through its new frame, taken in the same swap as its lines.
-        let frame = drawn.frame.map(|frame| (frame, ticket.resolved.line_group.value));
+        let frame = drawn.frame.map(|frame| (frame, ticket.resolved.pens()));
         let dimensions = dimensions_on(&drawing, std::iter::once(ticket.view));
         // `from` is the session the view draws from (its row's copy, or the design when the row can't be
         // put on it), so its records are read on it.
@@ -5076,7 +5086,7 @@ fn step_dimensions(s: &mut Session, d: &Drawing, on: &[(u64, DrawnView, Vec2)], 
     }
     let these: Vec<_> = stale.into_iter().filter(|record| record.view() == view).collect();
     let entry = s.drawing_scenes.views.get(&view);
-    let frame = entry.and_then(|e| Some((e.drawn.frame?, e.view.line_group.value)));
+    let frame = entry.and_then(|e| Some((e.drawn.frame?, e.view.pens())));
     let view_serial = entry.map_or(0, |e| e.serial);
     let near = neighbours(d, view, &s.drawing_scenes.boxes(on));
     let shape = |_| entry.map_or_else(ViewShape::default, |e| e.drawn.shape(&near));
@@ -5124,7 +5134,7 @@ fn set_waiting_dimensions(s: &mut Session, d: &Drawing, on: &[(u64, DrawnView, V
         return handed_back;
     }
     let cache = &s.drawing_scenes;
-    let frame = |view: u64| cache.views.get(&view).and_then(|e| Some((e.drawn.frame?, e.view.line_group.value)));
+    let frame = |view: u64| cache.views.get(&view).and_then(|e| Some((e.drawn.frame?, e.view.pens())));
     let near = all_neighbours(d, &cache.boxes(on));
     let shape = |view: u64| {
         let neighbours = near.get(&view).map_or(&[][..], Vec::as_slice);

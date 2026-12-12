@@ -22,7 +22,7 @@ use solidcraft_geom::drawing_break::BreakMap;
 use solidcraft_geom::drawing_view::ViewFrame;
 use solidcraft_geom::gdt::Standard;
 use solidcraft_geom::paper::annotate::{ArrowShape, Terminator};
-use solidcraft_geom::paper::line::{LineGroup, LineKind};
+use solidcraft_geom::paper::line::{Pen, Pens};
 use solidcraft_geom::paper::text::{Font, TextRun};
 use solidcraft_geom::paper::{Group, Item, ObjectKind};
 use solidcraft_geom::prelude::*;
@@ -269,13 +269,13 @@ pub fn paper_group(
     frame: &ViewFrame,
     rotation: f64,
     breaks: Option<&BreakMap>,
-    group: LineGroup,
+    pens: impl Into<Pens>,
     text_direction: TextDirection,
     lettering: &PaperFonts,
     shape: ViewShape<'_>,
     text_height_mm: f64,
 ) -> Option<OnPaper> {
-    let line_mm = LineKind::Thin.width_mm(group);
+    let line_mm = pens.into().width_mm(Pen::Dimension);
     let turn = Turn::of(rotation);
     let on = anchor_points(resolved, frame, turn, breaks)?;
     let set = |text: Option<&str>| Text::set(text, text_height_mm, lettering, &TextStyle::default());

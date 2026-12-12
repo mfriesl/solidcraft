@@ -22,12 +22,17 @@ use crate::params::bad;
 /// Printable curves in authored order, in physical paper millimetres. Construction geometry
 /// (including infinite construction lines) is excluded independently of editor visibility.
 /// Centerline styling is not representable by a paper stroke yet, and is explicitly refused.
-/// The caller supplies the paper line width; no drawing or model display scale is applied. A view's
+/// The caller supplies the paper line width ([`paper_group_by_curve`]: each curve's by its id); no drawing or model display scale is applied. A view's
 /// sketch comes out in its view plane's own coordinates, and [`through`] puts it on paper.
 pub fn paper_group(solved: &SolvedSheetSketch, width_mm: f64) -> Result<Group> {
     if !width_mm.is_finite() || width_mm <= 0.0 || width_mm > MAX_LINE_MM {
         return Err(error(solved, None, "paper line width must be finite, above zero and at most 10 mm"));
     }
+    paper_group_by_curve(solved, |_| width_mm)
+}
+
+/// [`paper_group`] with each curve's width from `width_of`, given the curve's id.
+pub fn paper_group_by_curve(solved: &SolvedSheetSketch, width_of: impl Fn(&str) -> f64) -> Result<Group> {
     let printable = check(solved)?;
     let mut group = Group { object: solved.id, kind: ObjectKind::Sketch, items: Vec::with_capacity(printable.len()) };
     for (index, count) in printable {
@@ -61,6 +66,10 @@ pub fn paper_group(solved: &SolvedSheetSketch, width_mm: f64) -> Result<Group> {
             CurveKind::Spline { periodic, .. } => periodic || same_ends(),
             CurveKind::Arc { .. } | CurveKind::Conic { .. } => same_ends(),
         };
+        let width_mm = width_of(&curve.id);
+        if !width_mm.is_finite() || width_mm <= 0.0 || width_mm > MAX_LINE_MM {
+            return Err(error(solved, Some(&curve.id), "paper line width must be finite, above zero and at most 10 mm"));
+        }
         let item = Item::Stroke { path, closed, width_mm, pattern: None };
         // Validate each curve separately so range, degeneracy and continuity errors name its
         // local identity. Moving its checked items out avoids cloning its exact geometry.
