@@ -10,7 +10,7 @@ use serde_json::Value;
 use solidcraft_doc::drawing::view::{FlatOf, QuarterTurn, turn_sin_cos};
 use solidcraft_geom::Aabb2;
 use solidcraft_geom::drawing_view::ViewFrame;
-use solidcraft_geom::paper::line::{LineGroup, LineKind};
+use solidcraft_geom::paper::line::{LineGroup, Pen, Pens};
 use solidcraft_geom::paper::text::Font;
 use solidcraft_geom::paper::{Group, Item, ObjectKind};
 use solidcraft_geom::prelude::*;
@@ -158,8 +158,11 @@ fn shape_segs(shape: &Value, turn: &Turn) -> Option<Vec<Seg2>> {
 
 /// `flat` through `frame` as the paper scene group of the view `object`, in line `group`: each loop one
 /// closed visible stroke, then each bend line one narrow dashed stroke, a long dash at its middle.
-pub fn flat_group(flat: &Flat, frame: &ViewFrame, object: u64, group: LineGroup) -> Group {
-    let width_mm = LineKind::Visible.width_mm(group);
+pub fn flat_group(flat: &Flat, frame: &ViewFrame, object: u64, pens: impl Into<Pens>) -> Group {
+    let pens = pens.into();
+    let group = pens.group;
+    let width_mm = pens.width_mm(Pen::Visible);
+    let bend_mm = pens.width_mm(Pen::Centre);
     let loops = flat.loops.iter().filter_map(|segs| {
         let path: Vec<Seg2> = segs.iter().map(|seg| frame.seg_to_paper(seg)).filter_map(drawable).collect();
         (!path.is_empty()).then_some(Item::Stroke { path, closed: true, width_mm, pattern: None })
@@ -168,7 +171,7 @@ pub fn flat_group(flat: &Flat, frame: &ViewFrame, object: u64, group: LineGroup)
     let bends = flat.bends.iter().filter_map(|&(a, b, up, _)| {
         let path = vec![drawable(Seg2::Line { a: map.apply(a), b: map.apply(b) })?];
         let pattern = Some(chain_line(bend_dots(up), group, path.iter().map(Seg2::length).sum()));
-        Some(Item::Stroke { path, closed: false, width_mm: LineKind::Thin.width_mm(group), pattern })
+        Some(Item::Stroke { path, closed: false, width_mm: bend_mm, pattern })
     });
     Group { object, kind: ObjectKind::View, items: loops.chain(bends).collect() }
 }
