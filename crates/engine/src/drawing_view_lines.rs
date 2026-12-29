@@ -13,7 +13,7 @@ use cad_values::{Plane, Seg2, Vec2, Vec3};
 use solidcraft_doc::Mat;
 use solidcraft_doc::drawing::thread_lines::ThreadStroke;
 use solidcraft_geom::drawing_view::ViewFrame;
-use solidcraft_geom::paper::line::{LineGroup, LineKind, Pen, Pens};
+use solidcraft_geom::paper::line::{Layer, LineGroup, LineKind, Pen, Pens};
 use solidcraft_geom::paper::{Dashes, Grid, Group, Item, MAX_COORDINATE_MM, MAX_RECORDS, MAX_SIDE_MM, ObjectKind};
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::section::CurveAccuracy;
@@ -180,7 +180,7 @@ const ONE_NAME: &str = "two shown bodies have one name: the view can't tell thei
 /// The lines of the bodies `shown` holds in the view `frame` places on paper, as `request` asks. The
 /// bodies the exact lines need come from `prepared` when another view of `shown` prepared them, and
 /// stay there for the next.
-pub fn lines(s: &Session, shown: &ShownSet, frame: &ViewFrame, request: &LineRequest, prepared: &mut PreparedBodies, cmd: &str) -> Result<Lines> {
+pub fn lines(s: &Session, shown: &ShownSet, frame: &ViewFrame, request: &LineRequest, prepared: &PreparedBodies, cmd: &str) -> Result<Lines> {
     lines_with(s, shown, frame, request, &exact::options(), prepared, cmd)
 }
 
@@ -213,7 +213,7 @@ fn lines_with(
     frame: &ViewFrame,
     request: &LineRequest,
     opts: &hlr::Options,
-    prepared: &mut PreparedBodies,
+    prepared: &PreparedBodies,
     cmd: &str,
 ) -> Result<Lines> {
     let chord_mm = request.chord_mm;
@@ -308,7 +308,7 @@ fn meshed(
     request: &LineRequest,
     model_chord_mm: f64,
     keep: &dyn Fn(Owner) -> bool,
-    prepared: &mut PreparedBodies,
+    prepared: &PreparedBodies,
     cmd: &str,
 ) -> Result<Lines> {
     let LineRequest { shows, hidden, reference_hidden, reference_hides_model, tangent_edges, .. } = *request;
@@ -325,11 +325,10 @@ fn meshed(
         && !has_reference
         && prepared.serves(&shown.state);
     let key = cacheable.then(|| exact::ProjectionOf::new(of.clone(), &frame.basis()));
-    let saved = key.as_ref().and_then(|key| prepared.projection(key));
-    let (drawing, sources, prepare_ms) = if let Some(view) = saved {
+    let saved = key.as_ref().and_then(|key| prepared.projection(key, |view| (view.intervals.replay(want_hidden), view.sources.clone())));
+    let (drawing, sources, prepare_ms) = if let Some((drawing, sources)) = saved {
         let prepare_ms = started.elapsed().as_secs_f64() * 1000.;
-        let drawing = view.intervals.replay(want_hidden).map_err(|e| bad(cmd, refused(e)))?;
-        (drawing, view.sources.clone(), prepare_ms)
+        (drawing.map_err(|e| bad(cmd, refused(e)))?, sources, prepare_ms)
     } else {
         let (mut scene, index) = prepared.meshes(&shown.state, of, |kept| {
             let ask = Ask { tangent_edges, sources: true, tangent_joins: true };
@@ -473,11 +472,14 @@ pub fn paper_lines(lines: &Lines, object: u64, pens: impl Into<Pens>) -> (Group,
     let visible_mm = pens.width_mm(Pen::Visible);
     let tangent_mm = pens.width_mm(Pen::Tangent);
     let is_tangent = |line: &ViewLine| matches!(line.source, Source::Edge { tangent: true, .. });
+    // A reference part's visible lines are a layer of their own; its hidden ones are hidden lines.
+    let seen_reference = |reference: bool, visibility: Visibility| (reference && visibility == Visibility::Visible).then_some(Layer::Reference);
     let strokes = |reference: bool, visibility: Visibility, width_mm: f64| {
         let pieces = lines.lines.iter().enumerate().filter(move |(_, line)| line.reference == reference);
         pieces.flat_map(move |(at, line)| {
             // A model's visible tangent edge is on its own layer; every other line keeps the width given.
-            let width_mm = if !reference && visibility == Visibility::Visible && is_tangent(line) { tangent_mm } else { width_mm };
+            let on_tangent = !reference && visibility == Visibility::Visible && is_tangent(line);
+            let width_mm = if on_tangent { tangent_mm } else { width_mm };
             let mut phase = cad_geom::path::DashPhase::default();
             line.pieces.iter().filter_map(move |piece| {
                 if piece.visibility != visibility {
@@ -485,6 +487,9 @@ pub fn paper_lines(lines: &Lines, object: u64, pens: impl Into<Pens>) -> (Group,
                     return None;
                 }
                 let mut item = drawn(piece, width_mm)?;
+                if let Item::Stroke { layer, .. } = &mut item {
+                    *layer = if on_tangent { Some(Layer::Pen(Pen::Tangent)) } else { seen_reference(reference, visibility) };
+                }
                 // A source can retain adjacent hidden pieces after tiny visibility islands are
                 // absorbed. Keep their dashes continuous while retaining each stroke's owner.
                 if let Item::Stroke { path, closed, pattern: Some(pattern), .. } = &mut item {
@@ -515,7 +520,12 @@ pub fn paper_lines(lines: &Lines, object: u64, pens: impl Into<Pens>) -> (Group,
         let pieces = lines.threads.iter().filter(move |t| t.reference == reference).flat_map(|t| &t.pieces);
         pieces.filter(move |p| p.visibility == visibility).filter_map(move |p| {
             let width_mm = if p.stroke == ThreadStroke::Limit { width_mm } else { thin_mm.min(width_mm) };
-            Some((drawn(&Piece { visibility, path: vec![p.seg], accuracy: CurveAccuracy::Analytic }, width_mm)?, None))
+            let mut item = drawn(&Piece { visibility, path: vec![p.seg], accuracy: CurveAccuracy::Analytic }, width_mm)?;
+            if let Item::Stroke { layer, .. } = &mut item {
+                let root = p.stroke != ThreadStroke::Limit && visibility == Visibility::Visible;
+                *layer = seen_reference(reference, visibility).or(root.then_some(Layer::Thread));
+            }
+            Some((item, None))
         })
     };
     let painted = |reference: bool, visibility: Visibility, width_mm: f64| {
@@ -581,7 +591,13 @@ pub fn phantom_items(lines: &Lines, pens: impl Into<Pens>) -> Vec<Item> {
     let pens = pens.into();
     let pieces = lines.lines.iter().flat_map(|line| &line.pieces).filter(|piece| piece.visibility == Visibility::Visible);
     let width_mm = pens.width_mm(Pen::Centre);
-    pieces.filter_map(|piece| stroke(piece, width_mm, Some(chain_dashes_mm(2, pens.group)))).collect()
+    let mut items: Vec<Item> = pieces.filter_map(|piece| stroke(piece, width_mm, Some(chain_dashes_mm(2, pens.group)))).collect();
+    for item in &mut items {
+        if let Item::Stroke { layer, .. } = item {
+            *layer = Some(Layer::Reference);
+        }
+    }
+    items
 }
 
 /// `piece` as one stroke `width_mm` wide, dashed `dashes` from its start: closed when it ends where
@@ -595,7 +611,7 @@ fn stroke(piece: &Piece, width_mm: f64, dashes: Option<Vec<f64>>) -> Option<Item
     // One straight line never closes on itself, however short.
     let closed = ends_meet && !matches!(path.as_slice(), [Seg2::Line { .. }]);
     let pattern = dashes.map(|lengths_mm| Dashes { lengths_mm, phase_mm: 0.0 });
-    (!path.is_empty()).then_some(Item::Stroke { path, closed, width_mm, pattern })
+    (!path.is_empty()).then_some(Item::Stroke { path, closed, width_mm, pattern, layer: None })
 }
 
 /// `seg`, or nothing where it has no length to draw: a line whose ends are one point. An arc too
@@ -998,7 +1014,7 @@ mod tests {
             .items
             .iter()
             .filter_map(|i| match i {
-                Item::Stroke { path, closed, width_mm, pattern } => Some((path.len(), *closed, *width_mm, pattern.as_ref())),
+                Item::Stroke { path, closed, width_mm, pattern, .. } => Some((path.len(), *closed, *width_mm, pattern.as_ref())),
                 Item::Fill { .. } | Item::Text(_) | Item::Picture(_) => None,
             })
             .collect();
@@ -1165,9 +1181,9 @@ mod tests {
     /// as a view draws them, and every one from the mesh.
     fn both_ways(s: &Session, view: solidcraft_geom::drawing_view::NamedView, tangent_edges: bool) -> (Lines, Lines) {
         let (set, frame, request) = asked(s, view, tangent_edges);
-        let exact = lines(s, &set, &frame, &request, &mut PreparedBodies::default(), "test").unwrap();
+        let exact = lines(s, &set, &frame, &request, &PreparedBodies::default(), "test").unwrap();
         let placed = mesh_lines::placed(s, &set.state, |_| true, "test").unwrap();
-        let mesh = meshed(&placed, &set, &frame, &request, CHORD_MM, &|_| true, &mut PreparedBodies::default(), "test").unwrap();
+        let mesh = meshed(&placed, &set, &frame, &request, CHORD_MM, &|_| true, &PreparedBodies::default(), "test").unwrap();
         (exact, mesh)
     }
 
@@ -1192,11 +1208,11 @@ mod tests {
         run(&mut s, "solid.box", serde_json::json!({"length": 100, "width": 50, "height": 20, "body_name": "Block"}));
         let (set, frame, request) = asked(&s, solidcraft_geom::drawing_view::NamedView::IsoFrontRight, false);
         let budget = hlr::Options { max_tracks: 1, ..exact::options() };
-        let refused = lines_with(&s, &set, &frame, &request, &budget, &mut PreparedBodies::default(), "test").unwrap();
+        let refused = lines_with(&s, &set, &frame, &request, &budget, &PreparedBodies::default(), "test").unwrap();
         assert_eq!((refused.made.exact, refused.made.provenance()), (0, "mesh_projection"), "{:?}", refused.made);
         assert_eq!(refused.made.from_mesh, BTreeMap::from([(Fallback::Refused, 1)]));
         let placed = mesh_lines::placed(&s, &set.state, |_| true, "test").unwrap();
-        let mesh = meshed(&placed, &set, &frame, &request, CHORD_MM, &|_| true, &mut PreparedBodies::default(), "test").unwrap();
+        let mesh = meshed(&placed, &set, &frame, &request, CHORD_MM, &|_| true, &PreparedBodies::default(), "test").unwrap();
         assert_eq!((refused.lines.len(), edges(&refused, None)), (mesh.lines.len(), edges(&mesh, None)));
     }
 
@@ -1215,7 +1231,7 @@ mod tests {
         let mut prepared = PreparedBodies::default();
         // A reference-only style on a model-only view must not precompute hidden intervals.
         let reference_only = LineRequest { hidden: false, reference_hidden: true, ..request };
-        let visible = lines_with(&s, &set, &frame, &reference_only, &budget, &mut prepared, "test").unwrap();
+        let visible = lines_with(&s, &set, &frame, &reference_only, &budget, &prepared, "test").unwrap();
         assert_eq!(visible.lines, draw(false, &mut PreparedBodies::default()).lines);
         prepared.rest();
         let first = draw(true, &mut prepared);
@@ -1457,7 +1473,7 @@ mod tests {
                     let off = ((dashes.phase_mm + drawn / 2.0).rem_euclid(period) - long / 2.0).abs();
                     assert!(off.min(period - off) < 1e-9, "{case}");
                     let path = vec![Seg2::Line { a: Vec2::ZERO, b: Vec2::new(100.0, 0.0) }];
-                    let stroke = Item::Stroke { path, closed: false, width_mm: LineKind::Thin.width_mm(group), pattern: Some(dashes) };
+                    let stroke = Item::Stroke { path, closed: false, width_mm: LineKind::Thin.width_mm(group), pattern: Some(dashes), layer: None };
                     let group = Group { object: 1, kind: ObjectKind::View, items: vec![stroke] };
                     solidcraft_geom::paper::Scene::new(Vec2::new(420.0, 297.0), vec![group]).validate().unwrap_or_else(|e| panic!("{case}: {e}"));
                 }

@@ -4760,7 +4760,7 @@ fn drawn_lines(s: &Session, id: u64) -> (ShownSet, Extents, crate::drawing_view:
         tangent_edges: false,
         chord_mm: CHORD_MM,
     };
-    let lines = crate::drawing_view::lines(s, &set, &frame, &request, &mut PreparedBodies::default(), "test").unwrap();
+    let lines = crate::drawing_view::lines(s, &set, &frame, &request, &PreparedBodies::default(), "test").unwrap();
     (set.into_owned(), extents, lines)
 }
 
@@ -5539,6 +5539,7 @@ fn bend_lines_are_long_dashes_with_one_and_two_dots_in_every_group() {
             closed: false,
             width_mm: d,
             pattern: Some(Dashes { lengths_mm: bend_dashes_mm(up, group), phase_mm: 0.0 }),
+            layer: None,
         });
         // Chain lines, so the page and the files colour them as centre lines (#18989).
         for item in &items {
