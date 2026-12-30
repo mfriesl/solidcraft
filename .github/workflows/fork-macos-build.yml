@@ -1,0 +1,51 @@
+# Fork-only macOS test build of this branch (the project's Test build runs only in tangency-labs).
+# Not for upstream: this branch is a local test combination and is never opened as a PR.
+name: Fork macOS build
+
+on:
+  push:
+    branches: [test-build-drawings]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: macOS ${{ matrix.name }}
+    if: github.repository_owner == 'mfriesl'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: apple-silicon, arch: aarch64, target: aarch64-apple-darwin, runner: macos-15 }
+          - { name: intel, arch: x86_64, target: x86_64-apple-darwin, runner: macos-15-intel }
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+      # Lighter than a release build: no LTO, no debug info, so it fits a free runner.
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_BUILD_JOBS: "3"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build and package (disk image, ad-hoc signed)
+        run: |
+          # A test version, as the project's Test build gives: the in-app updater never offers to replace it.
+          base="$(sed -nE 's/^version = "([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' Cargo.toml | head -1)"
+          export SOLIDCRAFT_VERSION="$base-test+${GITHUB_SHA:0:7}"
+          packaging/macos/package.sh --arch ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: solidcraft-drawings-test-mac-${{ matrix.name }}
+          path: dist/release/*.dmg
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
