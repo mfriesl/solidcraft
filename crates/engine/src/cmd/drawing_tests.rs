@@ -1158,6 +1158,10 @@ fn line_colours_are_set_by_layer_saved_and_exported() {
         assert!(own.contains(colour) && !kinds.contains(colour), "{colour}");
     }
     assert!(svg(&mut s, "black") == black, "a file in black has none of them");
+    let coloured = s.doc.drawings[0].line_colours;
+    run(&mut s, "drawing.set", json!({"line_colours": null}));
+    assert!(svg(&mut s, "kinds") == kinds, "cleared, it is as it was");
+    run(&mut s, "drawing.set", json!({"line_colours": coloured}));
 
     run(&mut s, "file.save", json!({"path": folder.path("plate.solidcraft")}));
     let mut opened = Session::default();
@@ -1172,7 +1176,6 @@ fn line_colours_are_set_by_layer_saved_and_exported() {
     assert_eq!(run(&mut s, "drawing.inspect", json!({}))["line_colours"], json!({"dimension": [0, 0, 200], "title_block": [0, 200, 0]}));
     run(&mut s, "drawing.set", json!({"line_colours": null}));
     assert_eq!(run(&mut s, "drawing.inspect", json!({}))["line_colours"], json!({}));
-    assert!(svg(&mut s, "kinds") == kinds, "and back as it was");
     for (bad, why) in [
         (json!({"border": [0, 0, 0]}), "`border` is not a layer"),
         (json!({"visible": [0, 0, 256]}), "must be [r, g, b]"),
@@ -2808,6 +2811,7 @@ fn sheet_fill_profiles_refuse_equation_metadata_without_disabling_sketch_inspect
         tolerance: 0.01,
         radians_trig: false,
         units: None,
+        coordinates: Default::default(),
     });
     let before = s.doc.clone();
     let history = (s.undo.len(), s.redo.len(), s.evaluations);
@@ -3786,9 +3790,19 @@ fn sheet_next_polygon_commands_keep_analytic_paper_geometry_and_history() {
 fn sheet_next_slots_keep_tangent_caps_and_drawing_local_undo() {
     use cad_values::Vec2;
     use solidcraft_sketch::CurveKind;
-    for (command, params, centres) in [
-        ("sketch.slot.center_to_center", json!({"p0":[30,30],"p1":[70,30],"width":10}), [Vec2::new(30.0, 30.0), Vec2::new(70.0, 30.0)]),
-        ("sketch.slot.overall", json!({"p0":[30,30],"p1":[90,30],"width":10}), [Vec2::new(35.0, 30.0), Vec2::new(85.0, 30.0)]),
+    for (command, params, centres, axis_ends) in [
+        (
+            "sketch.slot.center_to_center",
+            json!({"p0":[30,30],"p1":[70,30],"width":10}),
+            [Vec2::new(30.0, 30.0), Vec2::new(70.0, 30.0)],
+            [Vec2::new(30.0, 30.0), Vec2::new(70.0, 30.0)],
+        ),
+        (
+            "sketch.slot.overall",
+            json!({"p0":[30,30],"p1":[90,30],"width":10}),
+            [Vec2::new(35.0, 30.0), Vec2::new(85.0, 30.0)],
+            [Vec2::new(30.0, 30.0), Vec2::new(90.0, 30.0)],
+        ),
     ] {
         let (mut s, d, sk, _) = sheet_editor();
         let before = s.doc.clone();
@@ -3805,7 +3819,7 @@ fn sheet_next_slots_keep_tangent_caps_and_drawing_local_undo() {
         let (axis, guide) = guides[0];
         assert_eq!(result["centre_line"].as_str(), Some(guide.id.as_str()));
         let CurveKind::Line { a, b } = guide.kind else { panic!("expected slot centre line") };
-        assert!(sketch.points[a].pos.dist(centres[0]) < 1e-7 && sketch.points[b].pos.dist(centres[1]) < 1e-7);
+        assert!(sketch.points[a].pos.dist(axis_ends[0]) < 1e-7 && sketch.points[b].pos.dist(axis_ends[1]) < 1e-7);
         let middle = sketch.resolve_point(result["middle"].as_str().unwrap()).unwrap();
         assert!(sketch.points[middle].pos.dist((centres[0] + centres[1]) * 0.5) < 1e-7);
         assert!(
@@ -4302,6 +4316,11 @@ fn sheet_reviewer_reference_dimension_measures_paper_mm_and_tracks_drawing_undo(
     assert_eq!((&s.doc.params, &s.doc.features), (&source.params, &source.features));
     assert!(Arc::ptr_eq(&s.model.state(), &model));
     assert_eq!(s.evaluations, evaluations);
+
+    run(&mut s, "sketch.dimension_tolerance", json!({"dimension": dimension_id, "role": "auxiliary"}));
+    assert_eq!((s.undo.len(), s.undo.last().unwrap().part), (steps + 3, Some(drawing)), "a tolerance is the drawing's step too");
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.doc.drawing(drawing).unwrap().sheet_sketch(sketch).unwrap().sketch, with_text);
 }
 
 #[test]
