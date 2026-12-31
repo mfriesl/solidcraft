@@ -8809,6 +8809,8 @@ fn every_layer_of_lines_takes_a_weight_in_drawing_settings() {
     use solidcraft_engine::geom::paper::line::Pen;
     let mut h = crate::scenario::Harness::new();
     h.app.home.open = false;
+    // Tall enough for the window to show its last layer.
+    h.call("ui.resize", json!({"width": 1400, "height": 1600}));
     h.app.run("solid.box", json!({"length": 40, "width": 20, "height": 3})).unwrap();
     crate::drawing_workspace::enter(&mut h.app, true).unwrap();
     h.frames(4);

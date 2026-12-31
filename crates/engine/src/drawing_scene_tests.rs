@@ -40,7 +40,7 @@ fn assemble_for_test<D: Borrow<Drawn>>(
     logos: &[Item],
     views: impl Iterator<Item = (u64, Vec2, D)>,
 ) -> Result<Assembly> {
-    assemble(record, projection, projection_symbol_line_group(record, LineGroup::DEFAULT), text, images, logos, views)
+    assemble(record, projection, projection_symbol_line_group(record, LineGroup::DEFAULT), OwnWeights::default(), text, images, logos, views)
 }
 
 /// A block 100 x 50 x 20 mm along X, Y and Z from the origin, and a drawing of it on A3 with the

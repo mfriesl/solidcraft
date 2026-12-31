@@ -70,7 +70,7 @@ fn a_line_group_is_saved_by_its_wide_line() {
 fn pens_without_weights_draw_the_line_groups_widths() {
     for group in GROUPS {
         let pens = Pens::from(group);
-        for pen in Pen::ALL {
+        for &pen in Pen::ALL {
             assert_eq!(pens.width_mm(pen), pen.kind().width_mm(group), "{pen:?} {group:?}");
         }
         assert_eq!(pens.width_mm(Pen::Tangent), LineKind::Visible.width_mm(group));
@@ -124,7 +124,7 @@ fn weights_are_typed_in_mm_or_inches_and_saved_as_millimetres() {
     assert!(serde_json::from_value::<LineWeights>(serde_json::json!({"hidden": 3.0})).is_err());
     assert!(serde_json::from_value::<LineWeights>(serde_json::json!({"border": 0.3})).is_err());
     assert_eq!(serde_json::to_value(LineWeights::default()).unwrap(), serde_json::json!({}));
-    for (pen, name) in Pen::ALL.into_iter().zip(Pen::NAMES) {
+    for (&pen, &name) in Pen::ALL.iter().zip(Pen::NAMES) {
         assert_eq!((Pen::named(name), pen.name()), (Some(pen), name));
         assert_eq!(serde_json::to_value(pen).unwrap(), serde_json::json!(name));
     }
@@ -150,14 +150,14 @@ fn a_lines_choice_is_a_layer_or_a_width() {
 fn layer_colours_are_saved_by_name() {
     let mut colours = LayerColours::default();
     assert!(colours.is_empty() && serde_json::to_value(colours).unwrap() == serde_json::json!({}));
-    for (i, layer) in Layer::ALL.into_iter().enumerate() {
+    for (i, layer) in Layer::ALL.iter().copied().enumerate() {
         assert_eq!((layer.index(), Layer::named(layer.name())), (i, Some(layer)));
         colours.set(layer, Some([i as u8, 2, 3]));
     }
     let saved = serde_json::to_value(colours).unwrap();
     assert_eq!((&saved["visible"], &saved["title_block"]), (&serde_json::json!([0, 2, 3]), &serde_json::json!([15, 2, 3])));
     assert_eq!(serde_json::from_value::<LayerColours>(saved).unwrap(), colours);
-    for layer in Layer::ALL {
+    for &layer in Layer::ALL {
         colours.set(layer, None);
     }
     assert_eq!(colours, LayerColours::default());

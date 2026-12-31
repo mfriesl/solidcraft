@@ -1736,12 +1736,12 @@ fn built_sheet(
         record,
         drawing.projection,
         projection_symbol_line_group(record, drawing.line_group),
+        OwnWeights::of(drawing, sheet, &on),
         &text,
         &images,
         &logos,
         drawn.iter().map(|(id, centre, lines, _)| (*id, *centre, lines)),
     )?;
-    assembly.weigh(OwnWeights::of(drawing, sheet, &on));
     // After the views, as they need the views' frames: one read for the sheet's dimensions, each on
     // the session its view drew from.
     let frames: BTreeMap<u64, ViewFrame> = assembly.placed.iter().map(|(view, (frame, _))| (*view, *frame)).collect();
@@ -3877,8 +3877,8 @@ struct Assembly {
     /// The drawing's centre style, set before [`Assembly::add_dimensions`]: which of what joins breaks
     /// a centre annotation that crosses it, and by how far each side.
     centre_style: CentreStyle,
-    /// The weights of the layers whose lines have widths of their own, set by [`Assembly::weigh`]
-    /// before anything else joins.
+    /// The weights of the layers whose lines have widths of their own, for the symbols and tables
+    /// that join.
     weights: OwnWeights,
     balloons: Vec<BalloonState>,
     tags: Vec<TagState>,
@@ -3931,17 +3931,6 @@ fn weigh(group: &mut Group, pen: Pen, weights: &LineWeights) {
 }
 
 impl Assembly {
-    /// Takes the sheet's `weights`, for the symbols and tables to join, and draws its border and title
-    /// block, which are in it already, in theirs.
-    fn weigh(&mut self, weights: OwnWeights) {
-        for (_, group) in &mut self.groups {
-            if matches!(group.kind, ObjectKind::SheetBorder | ObjectKind::DrawingBorder | ObjectKind::TitleBlock) {
-                weigh(group, Pen::TitleBlock, &weights.sheet);
-            }
-        }
-        self.weights = weights;
-    }
-
     fn add(&mut self, group: &Group, fonts: &[Font], centre: Vec2, of: DrawnFor) -> std::result::Result<Aabb2, LeftOut> {
         self.admit(group, fonts, of, || moved(group, centre))
     }
@@ -4537,11 +4526,13 @@ fn projection_symbol_line_group(record: &Sheet, drawing_group: LineGroup) -> Opt
 /// ([`Assembly::finish`]). A view that would take the scene past a paper scene's limits is left out
 /// and says why, and the views after it are still drawn when they fit. The views' labels join after
 /// their annotations ([`Assembly::add_labels`]), so each keeps clear of them. A flat pattern view joins
-/// without its perforations' holes, which [`Assembly::finish`] adds.
+/// without its perforations' holes, which [`Assembly::finish`] adds. The border and the title block's
+/// lines are drawn in their weight in `weights`, when they have one.
 fn assemble<D: Borrow<Drawn>>(
     record: &Sheet,
     projection: Projection,
     symbol_line_group: Option<LineGroup>,
+    weights: OwnWeights,
     text: &Set,
     images: &[Group],
     logos: &[Item],
@@ -4550,11 +4541,16 @@ fn assemble<D: Borrow<Drawn>>(
     let size_mm = record.sheet.size_mm().map_err(|e| bad(CMD, e.to_string()))?;
     let layout = record.border.as_ref().map(|border| border.layout(&record.sheet)).transpose().map_err(|e| bad(CMD, e.to_string()))?;
     let mut border = layout.as_ref().map_or_else(Vec::new, |layout| layout.paper(record.id));
+    border.iter_mut().for_each(|group| weigh(group, Pen::TitleBlock, &weights.sheet));
     // The block sits on the border. It joins with the border (its text's fonts too), so no view takes
     // its records, and its band paints it over the views.
     let block = match (&record.title_block, &layout) {
         (Some(block), Some(layout)) => {
-            let placed = block.layout(layout).map_err(|e| bad(CMD, e.to_string()))?;
+            let mut placed = block.layout(layout).map_err(|e| bad(CMD, e.to_string()))?;
+            // Its lines alone: the projection symbol's keep the widths its size gives (ISO 5456-2).
+            if let Some(weight) = weights.sheet.title_block {
+                (placed.outline_line_mm, placed.cell_line_mm) = (weight.get(), weight.get());
+            }
             let mut group =
                 solidcraft_doc::drawing::projection_symbol::title_block_paper_in_line_group(&placed, record.id, projection, symbol_line_group);
             group.items.splice(0..0, logos.iter().cloned());
@@ -4613,7 +4609,7 @@ fn assemble<D: Borrow<Drawn>>(
         over: Vec::new(),
         gap_spares: BTreeMap::new(),
         centre_style: CentreStyle::DEFAULT,
-        weights: OwnWeights::default(),
+        weights,
     };
     let views: Vec<(u64, Vec2, D)> = views.collect();
     // Only when the sheet's views would exceed `MAX_RECORDS` do we decimate over-sampled polyline
@@ -4730,7 +4726,16 @@ fn assemble_with_sketches<D: Borrow<Drawn>, K: Borrow<DrawnSketch>>(
     views: impl Iterator<Item = (u64, Vec2, D)>,
     sketches: impl Iterator<Item = (u64, K)>,
 ) -> Result<(Scene, Vec<ViewState>, Vec<SheetObject>, Vec<SketchState>)> {
-    let mut assembly = assemble(record, projection, projection_symbol_line_group(record, LineGroup::DEFAULT), &Set::default(), images, &[], views)?;
+    let mut assembly = assemble(
+        record,
+        projection,
+        projection_symbol_line_group(record, LineGroup::DEFAULT),
+        OwnWeights::default(),
+        &Set::default(),
+        images,
+        &[],
+        views,
+    )?;
     assembly.add_sketches(sketches, |_| 0.0);
     let sketches = std::mem::take(&mut assembly.sketches);
     let (scene, views, objects, _, _, _) = assembly.finish()?;
@@ -6123,8 +6128,8 @@ fn extract_waiting(s: &mut Session, sheet: u64, wait: bool) -> Result<SheetView>
             cache.views.retain(|id, _| kept.contains(id));
             cache.dimensions.retain(|id, _| d.dimension(*id).is_some() || d.notes.by_id(*id).is_some() || d.balloons.by_id(*id).is_some());
             let drawn = on.iter().filter_map(|(id, _, centre)| cache.views.get(id).map(|e| (*id, *centre, &e.drawn)));
-            let mut assembly = assemble(record, inputs.projection, inputs.symbol_line_group, &text, &inputs.images, &inputs.logos, drawn)?;
-            assembly.weigh(inputs.weights.clone());
+            let mut assembly =
+                assemble(record, inputs.projection, inputs.symbol_line_group, inputs.weights.clone(), &text, &inputs.images, &inputs.logos, drawn)?;
             assembly.centre_style = d.centre_style();
             assembly.add_dimensions(inputs.dimensions.iter().filter_map(|(id, _)| cache.dimensions.get(id).map(|e| &e.drawn)));
             // Resolve centre marks against the accepted view frames before sheet content joins.

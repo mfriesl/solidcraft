@@ -1102,12 +1102,16 @@ fn line_weights_set_each_layers_width_over_the_line_group_and_are_saved() {
 #[test]
 fn line_weights_reach_notes_symbols_title_block_and_tables() {
     let mut s = design();
+    // A balloon points at a placed component's part.
+    let bolt = run(&mut s, "component.create", json!({"name": "Bolt"}))["occurrence"].clone();
+    run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 40, "body_name": "Shank"}));
+    run(&mut s, "component.activate", json!({"component": "root"}));
     let sheet = run(&mut s, "drawing.create", json!({"template": "iso-a3-part"}))["sheets"][0]["id"].clone();
     let view = run(&mut s, "drawing.view.base", json!({"sheet": sheet, "view": "front", "scale": "1:1", "position_mm": [150, 150]}))["view"].clone();
     run(&mut s, "drawing.dimension.add", json!({"view": view, "kind": {"length": {"edge": [20, 0, 10]}}}));
     let edge = json!({"edge": {"view": view, "edge": [20, 0, 10]}});
     run(&mut s, "drawing.note.add", json!({"anchor": edge, "at": [30, 30], "content": "Break"}));
-    run(&mut s, "drawing.balloon.add", json!({"view": view, "edge": [20, 0, 10], "at": [-40, 30]}));
+    run(&mut s, "drawing.balloon.add", json!({"view": view, "edge": {"point": [5, 0, 40], "path": [bolt]}, "at": [-40, 50]}));
     let row = run(&mut s, "drawing.revision.add", json!({"set": {}}))["row"].clone();
     run(&mut s, "drawing.revision.tag.add", json!({"row": row, "sheet": sheet, "at": [40, 40]}));
     run(&mut s, "drawing.table.add", json!({"sheet": sheet, "kind": "parts_list"}));
@@ -1126,13 +1130,18 @@ fn line_weights_reach_notes_symbols_title_block_and_tables() {
     run(&mut s, "drawing.symbol.place", json!({"symbol": symbol, "anchor": {"sheet": sheet}, "at": [60, 60]}));
     run(&mut s, "drawing.symbol.place", json!({"symbol": symbol, "anchor": edge, "at": [-30, -30]}));
 
-    // The widths each kind of group draws its strokes in, smallest first.
+    // The widths each kind of group draws its strokes in, smallest first. The projection symbol's, the
+    // title block's last five, are its size's whatever the weight.
     let widths = |s: &mut Session| -> std::collections::BTreeMap<String, Vec<f64>> {
         let reply = run(s, "drawing.scene", json!({"sheet": sheet}));
         let mut out = std::collections::BTreeMap::<String, Vec<f64>>::new();
         for group in reply["scene"]["groups"].as_array().unwrap() {
-            let own = out.entry(group["kind"].as_str().unwrap().to_string()).or_default();
-            own.extend(group["items"].as_array().unwrap().iter().filter_map(|item| item["width_mm"].as_f64()));
+            let mut strokes: Vec<f64> = group["items"].as_array().unwrap().iter().filter_map(|item| item["width_mm"].as_f64()).collect();
+            if group["kind"] == "title_block" {
+                let symbol = strokes.split_off(strokes.len() - 5);
+                out.entry("projection_symbol".to_string()).or_default().extend(symbol);
+            }
+            out.entry(group["kind"].as_str().unwrap().to_string()).or_default().extend(strokes);
         }
         for own in out.values_mut() {
             own.sort_by(f64::total_cmp);

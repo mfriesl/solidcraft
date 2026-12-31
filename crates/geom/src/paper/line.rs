@@ -131,7 +131,7 @@ pub enum Pen {
 
 impl Pen {
     /// Every layer, in the order a drawing lists them.
-    pub const ALL: [Pen; 15] = [
+    pub const ALL: &'static [Pen] = &[
         Pen::Visible,
         Pen::Hidden,
         Pen::Tangent,
@@ -150,7 +150,7 @@ impl Pen {
     ];
 
     /// The names a layer is saved and asked for by, in [`Pen::ALL`]'s order.
-    pub const NAMES: [&'static str; 15] = [
+    pub const NAMES: &'static [&'static str] = &[
         "visible",
         "hidden",
         "tangent",
@@ -348,7 +348,7 @@ impl LineWeights {
     /// Each layer's weight from `self`, else from `under`: a view's over its sheet's over its drawing's.
     pub fn over(self, under: LineWeights) -> LineWeights {
         let mut out = under;
-        for pen in Pen::ALL {
+        for &pen in Pen::ALL {
             if let Some(weight) = self.get(pen) {
                 out.set(pen, Some(weight));
             }
@@ -373,7 +373,7 @@ pub enum Layer {
 
 impl Layer {
     /// Every layer, in the order a drawing lists them.
-    pub const ALL: [Layer; 17] = [
+    pub const ALL: &'static [Layer] = &[
         Layer::Pen(Pen::Visible),
         Layer::Pen(Pen::Hidden),
         Layer::Pen(Pen::Tangent),
@@ -404,7 +404,7 @@ impl Layer {
 
     /// The layer named `name`.
     pub fn named(name: &str) -> Option<Layer> {
-        Layer::ALL.into_iter().find(|layer| layer.name() == name)
+        Layer::ALL.iter().copied().find(|layer| layer.name() == name)
     }
 
     /// Its place in [`Layer::ALL`].
@@ -482,7 +482,7 @@ impl TryFrom<BTreeMap<String, [u8; 3]>> for LayerColours {
 
 impl From<LayerColours> for BTreeMap<String, [u8; 3]> {
     fn from(colours: LayerColours) -> Self {
-        Layer::ALL.into_iter().filter_map(|layer| Some((layer.name().to_string(), colours.get(layer)?))).collect()
+        Layer::ALL.iter().copied().filter_map(|layer| Some((layer.name().to_string(), colours.get(layer)?))).collect()
     }
 }
 
