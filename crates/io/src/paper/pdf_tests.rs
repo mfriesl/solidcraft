@@ -409,7 +409,7 @@ fn a_layers_own_colour_goes_over_its_kinds() {
         (Layer::Pen(Pen::Visible), [200, 0, 0]),
         (Layer::Pen(Pen::Hatching), [0, 200, 0]),
         (Layer::Pen(Pen::Dimension), [0, 0, 200]),
-        (Layer::TitleBlock, [200, 0, 200]),
+        (Layer::Pen(Pen::TitleBlock), [200, 0, 200]),
     ];
     for (layer, rgb) in set {
         own.set(layer, Some(rgb));

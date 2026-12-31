@@ -13,7 +13,7 @@ use cad_values::{Plane, Seg2, Vec2, Vec3};
 use solidcraft_doc::Mat;
 use solidcraft_doc::drawing::thread_lines::ThreadStroke;
 use solidcraft_geom::drawing_view::ViewFrame;
-use solidcraft_geom::paper::line::{Layer, LineGroup, LineKind, Pen, Pens};
+use solidcraft_geom::paper::line::{Layer, LineGroup, LineKind, Pen, Pens, Weight};
 use solidcraft_geom::paper::{Dashes, Grid, Group, Item, MAX_COORDINATE_MM, MAX_RECORDS, MAX_SIDE_MM, ObjectKind};
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::section::CurveAccuracy;
@@ -473,7 +473,8 @@ pub fn paper_lines(lines: &Lines, object: u64, pens: impl Into<Pens>) -> (Group,
     let tangent_mm = pens.width_mm(Pen::Tangent);
     let is_tangent = |line: &ViewLine| matches!(line.source, Source::Edge { tangent: true, .. });
     // A reference part's visible lines are a layer of their own; its hidden ones are hidden lines.
-    let seen_reference = |reference: bool, visibility: Visibility| (reference && visibility == Visibility::Visible).then_some(Layer::Reference);
+    let seen_reference =
+        |reference: bool, visibility: Visibility| (reference && visibility == Visibility::Visible).then_some(Layer::Pen(Pen::Reference));
     let strokes = |reference: bool, visibility: Visibility, width_mm: f64| {
         let pieces = lines.lines.iter().enumerate().filter(move |(_, line)| line.reference == reference);
         pieces.flat_map(move |(at, line)| {
@@ -514,16 +515,25 @@ pub fn paper_lines(lines: &Lines, object: u64, pens: impl Into<Pens>) -> (Group,
             })
         })
     };
-    // A thread's piece is one segment: a limit line at the width given, a root line thin.
+    // A thread's piece is one segment: a limit line at the width given, a root line thin, and never
+    // wider than that. Where they are seen, the model's root lines are on the thread layer, whose
+    // weight is theirs, and a reference part's on its own, at the width given.
     let thin_mm = LineKind::Thin.width_mm(group);
+    let thread_mm = pens.weights.thread.map(Weight::get);
     let threads = |reference: bool, visibility: Visibility, width_mm: f64| {
         let pieces = lines.threads.iter().filter(move |t| t.reference == reference).flat_map(|t| &t.pieces);
         pieces.filter(move |p| p.visibility == visibility).filter_map(move |p| {
-            let width_mm = if p.stroke == ThreadStroke::Limit { width_mm } else { thin_mm.min(width_mm) };
+            let seen = visibility == Visibility::Visible;
+            let root = p.stroke != ThreadStroke::Limit && !(reference && seen);
+            let on_thread = root && seen;
+            let width_mm = match thread_mm.filter(|_| on_thread) {
+                Some(own) => own,
+                None if root => thin_mm.min(width_mm),
+                None => width_mm,
+            };
             let mut item = drawn(&Piece { visibility, path: vec![p.seg], accuracy: CurveAccuracy::Analytic }, width_mm)?;
             if let Item::Stroke { layer, .. } = &mut item {
-                let root = p.stroke != ThreadStroke::Limit && visibility == Visibility::Visible;
-                *layer = seen_reference(reference, visibility).or(root.then_some(Layer::Thread));
+                *layer = seen_reference(reference, visibility).or(on_thread.then_some(Layer::Pen(Pen::Thread)));
             }
             Some((item, None))
         })
@@ -533,7 +543,7 @@ pub fn paper_lines(lines: &Lines, object: u64, pens: impl Into<Pens>) -> (Group,
     };
     let hidden_mm = pens.width_mm(Pen::Hidden);
     let hidden = painted(true, Visibility::Hidden, hidden_mm).chain(painted(false, Visibility::Hidden, hidden_mm));
-    let visible = painted(true, Visibility::Visible, thin_mm).chain(painted(false, Visibility::Visible, visible_mm));
+    let visible = painted(true, Visibility::Visible, pens.width_mm(Pen::Reference)).chain(painted(false, Visibility::Visible, visible_mm));
     let (items, drew) = hidden.chain(visible).unzip();
     (Group { object, kind: ObjectKind::View, items }, drew)
 }
@@ -586,15 +596,16 @@ pub(crate) fn centred(lengths_mm: Vec<f64>, length_mm: f64) -> Dashes {
 
 /// `lines`' visible pieces as phantom lines in line `group` (#13048), as an overlay draws the parts its
 /// position moves: each piece one narrow stroke of ISO 128-20's long dash and two dots
-/// ([`chain_dashes_mm`]). No piece is hidden: an overlay draws none.
+/// ([`chain_dashes_mm`]). No piece is hidden: an overlay draws none. They are on the reference parts'
+/// layer, as wide as centre lines until it has a weight.
 pub fn phantom_items(lines: &Lines, pens: impl Into<Pens>) -> Vec<Item> {
     let pens = pens.into();
     let pieces = lines.lines.iter().flat_map(|line| &line.pieces).filter(|piece| piece.visibility == Visibility::Visible);
-    let width_mm = pens.width_mm(Pen::Centre);
+    let width_mm = pens.width_mm(if pens.weights.reference.is_some() { Pen::Reference } else { Pen::Centre });
     let mut items: Vec<Item> = pieces.filter_map(|piece| stroke(piece, width_mm, Some(chain_dashes_mm(2, pens.group)))).collect();
     for item in &mut items {
         if let Item::Stroke { layer, .. } = item {
-            *layer = Some(Layer::Reference);
+            *layer = Some(Layer::Pen(Pen::Reference));
         }
     }
     items
@@ -846,6 +857,7 @@ fn refused(e: Refused) -> String {
 mod tests {
     use super::*;
     use cad_geom::det::DetMath;
+    use solidcraft_geom::paper::line::LineWeights;
 
     /// A view's lines refused say what happened and what to do on a drawing, never in a DXF's terms.
     #[test]
@@ -1100,6 +1112,14 @@ mod tests {
         // thin), the model's line, the model's thread (root thin, limit as edges).
         assert_eq!(drawn, [(0.35, true), (0.35, true), (0.35, false), (0.35, false), (0.7, false), (0.35, false), (0.7, false)]);
         assert_eq!(drew, [None, None, None, None, Some(0), None, None]);
+
+        // Weights for the two layers: the reference's visible lines, thread and all, and the model's
+        // visible root line. Hidden lines and limit lines keep theirs.
+        let weights = LineWeights { thread: Some(Weight::mm(0.2).unwrap()), reference: Some(Weight::mm(0.4).unwrap()), ..LineWeights::default() };
+        let group = paper_group(&lines, 7, Pens::new(LineGroup::Mm0_7, weights));
+        let widths: Vec<f64> =
+            group.items.iter().filter_map(|i| if let Item::Stroke { width_mm, .. } = i { Some(*width_mm) } else { None }).collect();
+        assert_eq!(widths, [0.35, 0.35, 0.4, 0.4, 0.7, 0.2, 0.7]);
     }
 
     /// A view's group past the paper scene's 100,000 records is caught by the scene's own check.

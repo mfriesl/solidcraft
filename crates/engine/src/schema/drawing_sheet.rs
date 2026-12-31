@@ -219,8 +219,9 @@ pub struct SheetSettings {
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     pub terminator: Option<Option<super::drawing_view::EndStyleParam>>,
     /// Its own line weights by layer (`visible`, `hidden`, `tangent`, `centre`, `dimension`,
-    /// `section_line`, `hatching`, `section_outline`, `sketch`), over the drawing's: each a width in millimetres from
-    /// 0.05 to 2.11, text with `mm`, `in` or `"`, or `null` to follow the drawing's; `null` for all.
+    /// `section_line`, `hatching`, `section_outline`, `sketch`, `thread`, `reference`, `notes`,
+    /// `symbol`, `title_block`, `table`), over the drawing's: each a width in
+    /// millimetres from 0.05 to 2.11, text with `mm`, `in` or `"`, or `null` to follow the drawing's; `null` for all.
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Value")]
     pub line_weights: Option<Value>,

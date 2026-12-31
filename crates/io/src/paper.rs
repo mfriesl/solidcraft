@@ -170,18 +170,16 @@ pub fn layer(kind: ObjectKind, shape: Shape, on: Option<Layer>) -> Option<Layer>
     let pen = match (kind, shape) {
         (_, Shape::Picture) => return None,
         (ObjectKind::SheetImage | ObjectKind::Provenance, _) => return None,
-        (ObjectKind::DrawingBorder | ObjectKind::SheetBorder | ObjectKind::TitleBlock, _) => return Some(Layer::TitleBlock),
-        (ObjectKind::PartsList | ObjectKind::RevisionTable, _) => return Some(Layer::Table),
+        (ObjectKind::DrawingBorder | ObjectKind::SheetBorder | ObjectKind::TitleBlock, _) => Pen::TitleBlock,
+        (ObjectKind::PartsList | ObjectKind::RevisionTable, _) => Pen::Table,
         (ObjectKind::Fill, _) => return Some(Layer::SketchFill),
         (_, Shape::Text) => return Some(Layer::Text),
         (ObjectKind::View, Shape::Stroke { dashes }) => dashes.map_or(Pen::Visible, dashed),
         // A cut face too thin to hatch, painted solid.
         (ObjectKind::View, Shape::Fill) => Pen::Hatching,
         (ObjectKind::Dimension, _) => Pen::Dimension,
-        (ObjectKind::Note | ObjectKind::Balloon | ObjectKind::RevisionTag, _) => return Some(Layer::Notes),
-        (ObjectKind::FeatureFrame | ObjectKind::DatumFeature | ObjectKind::WeldAnnotation | ObjectKind::PlacedSymbol, _) => {
-            return Some(Layer::Symbol);
-        }
+        (ObjectKind::Note | ObjectKind::Balloon | ObjectKind::RevisionTag, _) => Pen::Notes,
+        (ObjectKind::FeatureFrame | ObjectKind::DatumFeature | ObjectKind::WeldAnnotation | ObjectKind::PlacedSymbol, _) => Pen::Symbol,
         (ObjectKind::CentreMark | ObjectKind::CentreLine, _) => Pen::Centre,
         // A cutting line is a chain line with arrowheads; a detail's outline is solid.
         (ObjectKind::ViewLabel, Shape::Stroke { dashes: None }) => Pen::Dimension,
@@ -206,15 +204,22 @@ impl From<Layer> for MarkInk {
         let role = match layer {
             Layer::Pen(Pen::Hidden) => LineRole::Hidden,
             Layer::Pen(Pen::Centre) => LineRole::Centre,
-            Layer::Pen(Pen::Dimension) | Layer::Notes => LineRole::Line,
-            Layer::Pen(Pen::Visible | Pen::Tangent | Pen::SectionLine | Pen::Hatching | Pen::SectionOutline | Pen::Sketch)
-            | Layer::Thread
-            | Layer::Reference
-            | Layer::SketchFill
-            | Layer::TitleBlock
-            | Layer::Table => LineRole::Ink,
+            Layer::Pen(Pen::Dimension | Pen::Notes) => LineRole::Line,
+            Layer::Pen(
+                Pen::Visible
+                | Pen::Tangent
+                | Pen::SectionLine
+                | Pen::Hatching
+                | Pen::SectionOutline
+                | Pen::Sketch
+                | Pen::Thread
+                | Pen::Reference
+                | Pen::TitleBlock
+                | Pen::Table,
+            )
+            | Layer::SketchFill => LineRole::Ink,
             // Its weld symbols and frames; a placed symbol is ink.
-            Layer::Symbol => LineRole::Line,
+            Layer::Pen(Pen::Symbol) => LineRole::Line,
             Layer::Text => LineRole::Text,
         };
         MarkInk { role, layer: Some(layer) }

@@ -102,7 +102,8 @@ pub enum Pen {
     Tangent,
     /// Centre marks, centre lines, bend lines and phantom lines.
     Centre,
-    /// Dimensions, extension lines, leaders, notes, balloons and their frames.
+    /// Dimensions, extension lines, leaders, a detail's outline, and, until they have a weight of
+    /// their own, [`Pen::Notes`].
     Dimension,
     /// A section view's cutting line; its ends and turns are drawn twice as wide.
     SectionLine,
@@ -114,25 +115,69 @@ pub enum Pen {
     SectionOutline,
     /// The lines of the sketches drawn on a sheet or a view.
     Sketch,
+    /// The thin lines of threads, where they are seen.
+    Thread,
+    /// The visible lines of reference parts, and of parts shown in another position.
+    Reference,
+    /// Notes, balloons and revision tags, with their leaders.
+    Notes,
+    /// Weld symbols, feature control frames, datum features and placed symbols.
+    Symbol,
+    /// The borders and the title block.
+    TitleBlock,
+    /// Parts lists and revision tables.
+    Table,
 }
 
 impl Pen {
     /// Every layer, in the order a drawing lists them.
-    pub const ALL: [Pen; 9] =
-        [Pen::Visible, Pen::Hidden, Pen::Tangent, Pen::Centre, Pen::Dimension, Pen::SectionLine, Pen::Hatching, Pen::SectionOutline, Pen::Sketch];
+    pub const ALL: [Pen; 15] = [
+        Pen::Visible,
+        Pen::Hidden,
+        Pen::Tangent,
+        Pen::Centre,
+        Pen::Dimension,
+        Pen::SectionLine,
+        Pen::Hatching,
+        Pen::SectionOutline,
+        Pen::Sketch,
+        Pen::Thread,
+        Pen::Reference,
+        Pen::Notes,
+        Pen::Symbol,
+        Pen::TitleBlock,
+        Pen::Table,
+    ];
 
     /// The names a layer is saved and asked for by, in [`Pen::ALL`]'s order.
-    pub const NAMES: [&'static str; 9] =
-        ["visible", "hidden", "tangent", "centre", "dimension", "section_line", "hatching", "section_outline", "sketch"];
+    pub const NAMES: [&'static str; 15] = [
+        "visible",
+        "hidden",
+        "tangent",
+        "centre",
+        "dimension",
+        "section_line",
+        "hatching",
+        "section_outline",
+        "sketch",
+        "thread",
+        "reference",
+        "notes",
+        "symbol",
+        "title_block",
+        "table",
+    ];
 
-    /// The kind of line it is in a line group, which gives its width until a weight is set.
+    /// The kind of line it is in a line group, which gives its width until a weight is set. What a
+    /// symbol, a border, a title block or a table draws has widths of its own until then; this is
+    /// the width of a sketch's line put on their layer.
     pub const fn kind(self) -> LineKind {
         match self {
             // A tangent edge has drawn as wide as a visible edge until a weight says otherwise.
-            Pen::Visible | Pen::Tangent | Pen::SectionOutline | Pen::Sketch => LineKind::Visible,
+            Pen::Visible | Pen::Tangent | Pen::SectionOutline | Pen::Sketch | Pen::TitleBlock | Pen::Table => LineKind::Visible,
             Pen::Hidden => LineKind::Hidden,
             Pen::Centre => LineKind::Centre,
-            Pen::Dimension | Pen::SectionLine | Pen::Hatching => LineKind::Thin,
+            Pen::Dimension | Pen::SectionLine | Pen::Hatching | Pen::Thread | Pen::Reference | Pen::Notes | Pen::Symbol => LineKind::Thin,
         }
     }
 
@@ -153,6 +198,12 @@ impl Pen {
             Pen::Hatching => "hatching",
             Pen::SectionOutline => "section_outline",
             Pen::Sketch => "sketch",
+            Pen::Thread => "thread",
+            Pen::Reference => "reference",
+            Pen::Notes => "notes",
+            Pen::Symbol => "symbol",
+            Pen::TitleBlock => "title_block",
+            Pen::Table => "table",
         }
     }
 }
@@ -231,6 +282,18 @@ pub struct LineWeights {
     pub section_outline: Option<Weight>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sketch: Option<Weight>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<Weight>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference: Option<Weight>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes: Option<Weight>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<Weight>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_block: Option<Weight>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub table: Option<Weight>,
 }
 
 impl LineWeights {
@@ -251,6 +314,12 @@ impl LineWeights {
             Pen::Hatching => self.hatching,
             Pen::SectionOutline => self.section_outline,
             Pen::Sketch => self.sketch,
+            Pen::Thread => self.thread,
+            Pen::Reference => self.reference,
+            Pen::Notes => self.notes,
+            Pen::Symbol => self.symbol,
+            Pen::TitleBlock => self.title_block,
+            Pen::Table => self.table,
         }
     }
 
@@ -266,6 +335,12 @@ impl LineWeights {
             Pen::Hatching => &mut self.hatching,
             Pen::SectionOutline => &mut self.section_outline,
             Pen::Sketch => &mut self.sketch,
+            Pen::Thread => &mut self.thread,
+            Pen::Reference => &mut self.reference,
+            Pen::Notes => &mut self.notes,
+            Pen::Symbol => &mut self.symbol,
+            Pen::TitleBlock => &mut self.title_block,
+            Pen::Table => &mut self.table,
         };
         *slot = weight;
     }
@@ -287,24 +362,13 @@ impl LineWeights {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(try_from = "String", into = "&'static str")]
 pub enum Layer {
-    /// A layer of lines, with its arrowheads and other fills.
+    /// A layer of lines, with its arrowheads and other fills; a border's, a title block's and a
+    /// table's words too.
     Pen(Pen),
-    /// The thin lines of threads, where they are seen.
-    Thread,
-    /// The visible lines of reference parts, and of parts shown in another position.
-    Reference,
-    /// Notes, balloons and revision tags, with their leaders.
-    Notes,
     /// The words of dimensions, notes, balloons, symbols and view labels.
     Text,
-    /// Weld symbols, feature control frames, datum features and placed symbols.
-    Symbol,
     /// The solid fills and hatches of a sheet's sketches.
     SketchFill,
-    /// The borders and the title block, with their words.
-    TitleBlock,
-    /// Parts lists and revision tables, with their words.
-    Table,
 }
 
 impl Layer {
@@ -313,34 +377,28 @@ impl Layer {
         Layer::Pen(Pen::Visible),
         Layer::Pen(Pen::Hidden),
         Layer::Pen(Pen::Tangent),
-        Layer::Thread,
-        Layer::Reference,
+        Layer::Pen(Pen::Thread),
+        Layer::Pen(Pen::Reference),
         Layer::Pen(Pen::Centre),
         Layer::Pen(Pen::SectionLine),
         Layer::Pen(Pen::Hatching),
         Layer::Pen(Pen::SectionOutline),
         Layer::Pen(Pen::Dimension),
-        Layer::Notes,
+        Layer::Pen(Pen::Notes),
         Layer::Text,
-        Layer::Symbol,
+        Layer::Pen(Pen::Symbol),
         Layer::Pen(Pen::Sketch),
         Layer::SketchFill,
-        Layer::TitleBlock,
-        Layer::Table,
+        Layer::Pen(Pen::TitleBlock),
+        Layer::Pen(Pen::Table),
     ];
 
     /// The name it is saved and asked for by.
     pub fn name(self) -> &'static str {
         match self {
             Layer::Pen(pen) => pen.name(),
-            Layer::Thread => "thread",
-            Layer::Reference => "reference",
-            Layer::Notes => "notes",
             Layer::Text => "text",
-            Layer::Symbol => "symbol",
             Layer::SketchFill => "sketch_fill",
-            Layer::TitleBlock => "title_block",
-            Layer::Table => "table",
         }
     }
 
@@ -355,20 +413,20 @@ impl Layer {
             Layer::Pen(Pen::Visible) => 0,
             Layer::Pen(Pen::Hidden) => 1,
             Layer::Pen(Pen::Tangent) => 2,
-            Layer::Thread => 3,
-            Layer::Reference => 4,
+            Layer::Pen(Pen::Thread) => 3,
+            Layer::Pen(Pen::Reference) => 4,
             Layer::Pen(Pen::Centre) => 5,
             Layer::Pen(Pen::SectionLine) => 6,
             Layer::Pen(Pen::Hatching) => 7,
             Layer::Pen(Pen::SectionOutline) => 8,
             Layer::Pen(Pen::Dimension) => 9,
-            Layer::Notes => 10,
+            Layer::Pen(Pen::Notes) => 10,
             Layer::Text => 11,
-            Layer::Symbol => 12,
+            Layer::Pen(Pen::Symbol) => 12,
             Layer::Pen(Pen::Sketch) => 13,
             Layer::SketchFill => 14,
-            Layer::TitleBlock => 15,
-            Layer::Table => 16,
+            Layer::Pen(Pen::TitleBlock) => 15,
+            Layer::Pen(Pen::Table) => 16,
         }
     }
 }
@@ -447,11 +505,13 @@ impl Pens {
         Pens { group, weights }
     }
 
-    /// `pen`'s width in millimetres: its weight, else its kind's width in the line group.
+    /// `pen`'s width in millimetres: its weight, else its kind's width in the line group. Notes
+    /// without a weight follow the dimensions, whose weight was theirs before they had one.
     pub fn width_mm(&self, pen: Pen) -> f64 {
-        match self.weights.get(pen) {
-            Some(weight) => weight.get(),
-            None => pen.kind().width_mm(self.group),
+        match (self.weights.get(pen), pen) {
+            (Some(weight), _) => weight.get(),
+            (None, Pen::Notes) => self.width_mm(Pen::Dimension),
+            (None, _) => pen.kind().width_mm(self.group),
         }
     }
 }

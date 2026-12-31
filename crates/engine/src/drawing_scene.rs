@@ -102,7 +102,7 @@ use solidcraft_geom::drawing_detail::{Boundary, Shape};
 use solidcraft_geom::drawing_sheet::{PaperSize, SheetSize};
 use solidcraft_geom::drawing_view::{Scale, ViewFrame, is_paper_coordinate};
 use solidcraft_geom::paper::annotate::EndStyle;
-use solidcraft_geom::paper::line::{Layer, LineGroup, LineKind, Pen, Pens};
+use solidcraft_geom::paper::line::{Layer, LineGroup, LineKind, LineWeights, Pen, Pens};
 use solidcraft_geom::paper::text::{Font, TextRun, font_in};
 use solidcraft_geom::paper::{Dashes, DrawnFor, Group, Item, MAX_COORDINATE_MM, MAX_RECORDS, ObjectKind, Picture, Scene, check_path};
 use solidcraft_geom::pixel_grid::{GridWindow, PixelGrid, PixelGridError};
@@ -1563,6 +1563,7 @@ fn built_sheet(
         &logos,
         drawn.iter().map(|(id, centre, lines, _)| (*id, *centre, lines)),
     )?;
+    assembly.weigh(OwnWeights::of(drawing, sheet, &on));
     // After the views, as they need the views' frames: one read for the sheet's dimensions, each on
     // the session its view drew from.
     let frames: BTreeMap<u64, ViewFrame> = assembly.placed.iter().map(|(view, (frame, _))| (*view, *frame)).collect();
@@ -3159,7 +3160,7 @@ fn drawn_notes(
         let tips = crate::drawing_note_paper::note_tips(s, d, note, resolved, &frame, "drawing.scene");
         // Centred on the view, as its frame is: the scene moves it to the view's centre.
         let end = d.sheet_of(&note.anchor).map(|at| d.sheet_terminator(at)).unwrap_or_default();
-        let paper = crate::drawing_note_paper::note_group(note, &text, &tips, group.width_mm(Pen::Dimension), end, lettering);
+        let paper = crate::drawing_note_paper::note_group(note, &text, &tips, group.width_mm(Pen::Notes), end, lettering);
         DrawnDimension {
             group: Some(Arc::new(paper.group)),
             fonts: paper.fonts,
@@ -3228,7 +3229,7 @@ fn drawn_balloons(
         let tip = balloon.tip.map(Vec2::from).or_else(|| resolved.point.map(|p| frame.to_paper(p)));
         // Centred on the view, as its frame is: the scene moves it to the view's centre.
         let paper =
-            crate::drawing_balloon_paper::balloon_group(balloon, row.item(), tip, group.width_mm(Pen::Dimension), d.view_terminator(view), lettering);
+            crate::drawing_balloon_paper::balloon_group(balloon, row.item(), tip, group.width_mm(Pen::Notes), d.view_terminator(view), lettering);
         let why = base.why.clone().or(paper.why);
         DrawnDimension {
             row: Some(row),
@@ -3632,11 +3633,11 @@ pub(crate) fn label_box(s: &Session, sessions: &mut ViewSessions, d: &Drawing, i
     Some(group_bounds(&moved(&label.group, at), &label.fonts))
 }
 
-/// How wide a note or a revision tag on sheet `at` of `d` draws its lines: its sheet's line group's
-/// thin lines, or the drawing's.
+/// How wide a note or a revision tag on sheet `at` of `d` draws its lines: its sheet's notes layer
+/// ([`Pens::width_mm`]), or the drawing's.
 pub(crate) fn sheet_note_line_mm(d: &Drawing, at: usize) -> f64 {
     let pens = d.sheets.get(at).map_or(Pens::new(d.line_group, d.line_weights), |one| d.sheet_pens(one.id));
-    pens.width_mm(Pen::Dimension)
+    pens.width_mm(Pen::Notes)
 }
 
 /// The dimensions, the notes and the balloons of `views` of `d`, by view and id.
@@ -3688,6 +3689,9 @@ struct Assembly {
     /// The drawing's centre style, set before [`Assembly::add_dimensions`]: which of what joins breaks
     /// a centre annotation that crosses it, and by how far each side.
     centre_style: CentreStyle,
+    /// The weights of the layers whose lines have widths of their own, set by [`Assembly::weigh`]
+    /// before anything else joins.
+    weights: OwnWeights,
     balloons: Vec<BalloonState>,
     tags: Vec<TagState>,
     sketches: Vec<SketchState>,
@@ -3700,7 +3704,52 @@ enum LeftOut {
     Invalid(String),
 }
 
+/// The line weights on a sheet, and on each view on it, for the layers whose lines no line group
+/// gives a width ([`Pen::Symbol`], [`Pen::TitleBlock`], [`Pen::Table`]): the sheet draws them in the
+/// widths their own definitions give until a weight is set, then all in that weight.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct OwnWeights {
+    sheet: LineWeights,
+    views: Vec<(u64, LineWeights)>,
+}
+
+impl OwnWeights {
+    /// Those of sheet `sheet` of `d`, with `on` the views on it.
+    fn of(d: &Drawing, sheet: u64, on: &[(u64, DrawnView, Vec2)]) -> OwnWeights {
+        OwnWeights { sheet: d.sheet_pens(sheet).weights, views: on.iter().map(|(id, view, _)| (*id, view.pens().weights)).collect() }
+    }
+
+    /// Those of `view`, or of the sheet for none.
+    fn on(&self, view: Option<u64>) -> &LineWeights {
+        view.and_then(|view| self.views.iter().find(|(id, _)| *id == view)).map_or(&self.sheet, |(_, weights)| weights)
+    }
+}
+
+/// Draws `group`'s lines on `pen`'s layer in its weight in `weights`, when it has one. A line that
+/// names another layer keeps its own width.
+fn weigh(group: &mut Group, pen: Pen, weights: &LineWeights) {
+    let Some(weight) = weights.get(pen) else { return };
+    for item in &mut group.items {
+        if let Item::Stroke { width_mm, layer, .. } = item
+            && layer.is_none_or(|on| on == Layer::Pen(pen))
+        {
+            *width_mm = weight.get();
+        }
+    }
+}
+
 impl Assembly {
+    /// Takes the sheet's `weights`, for the symbols and tables to join, and draws its border and title
+    /// block, which are in it already, in theirs.
+    fn weigh(&mut self, weights: OwnWeights) {
+        for (_, group) in &mut self.groups {
+            if matches!(group.kind, ObjectKind::SheetBorder | ObjectKind::DrawingBorder | ObjectKind::TitleBlock) {
+                weigh(group, Pen::TitleBlock, &weights.sheet);
+            }
+        }
+        self.weights = weights;
+    }
+
     fn add(&mut self, group: &Group, fonts: &[Font], centre: Vec2, of: DrawnFor) -> std::result::Result<Aabb2, LeftOut> {
         self.admit(group, fonts, of, || moved(group, centre))
     }
@@ -3886,9 +3935,12 @@ impl Assembly {
         }
         let ends = marks::ends(&mark);
         let mut why = mark.why;
-        if let Some(group) = mark.group {
+        if let Some(mut group) = mark.group {
             // A frame, a datum box or a weld symbol is never cut: its lines cross nothing it must clear.
             let never_cut = matches!(mark.kind, ObjectKind::FeatureFrame | ObjectKind::DatumFeature | ObjectKind::WeldAnnotation);
+            if never_cut {
+                weigh(&mut group, Pen::Symbol, self.weights.on(Some(mark.view)));
+            }
             let group = match if never_cut { Ok(group) } else { marks::cut_gaps(group, gaps) } {
                 Ok(group) => group,
                 Err(reason) => {
@@ -4040,11 +4092,17 @@ impl Assembly {
     /// the scene past a paper scene's limits, is left out and says why; the rest still draw.
     fn add_tables(&mut self, tables: &SheetTables) -> Vec<TableState> {
         let mut states = Vec::with_capacity(tables.tables.len());
+        let weights = self.weights.sheet;
+        let weighed = |group: &Group| {
+            let mut group = group.clone();
+            weigh(&mut group, Pen::Table, &weights);
+            group
+        };
         for (table, read) in &tables.tables {
             let state = |drawn, failed, why| TableState { table: *table, drawn, failed, why };
             states.push(match read {
                 Err(why) => state(false, true, Some(why.clone())),
-                Ok(on_paper) => match self.add(&on_paper.group, &on_paper.fonts, Vec2::ZERO, DrawnFor::Sheet) {
+                Ok(on_paper) => match self.add(&weighed(&on_paper.group), &on_paper.fonts, Vec2::ZERO, DrawnFor::Sheet) {
                     Ok(bounds_mm) => {
                         self.objects.extend(SheetObject::on_paper(*table, on_paper.group.kind, bounds_mm, None).map(banded(DrawnFor::Sheet)));
                         state(true, false, on_paper.why.clone())
@@ -4131,6 +4189,7 @@ impl Assembly {
                 }
             };
             let mut group = group;
+            weigh(&mut group, Pen::Symbol, self.weights.on(view));
             let mut fonts = Vec::new();
             if let Some(text) = texts.iter().find(|text| text.object == object && text.group.kind == ObjectKind::PlacedSymbol) {
                 group.items.extend(moved(&text.group, origin).items);
@@ -4343,6 +4402,7 @@ fn assemble<D: Borrow<Drawn>>(
         gap_obstacles: Default::default(),
         gap_spares: BTreeMap::new(),
         centre_style: CentreStyle::DEFAULT,
+        weights: OwnWeights::default(),
     };
     let views: Vec<(u64, Vec2, D)> = views.collect();
     // Only when the sheet's views would exceed `MAX_RECORDS` do we decimate over-sampled polyline
@@ -5193,6 +5253,7 @@ struct Inputs {
     sheet: Sheet,
     projection: Projection,
     symbol_line_group: Option<LineGroup>,
+    weights: OwnWeights,
     images: Vec<Group>,
     logos: Vec<Item>,
     views: Vec<(u64, u64, Vec2)>,
@@ -5496,6 +5557,7 @@ impl Cache {
             sheet: record.clone(),
             projection: d.projection,
             symbol_line_group: projection_symbol_line_group(record, d.line_group),
+            weights: OwnWeights::of(d, record.id, on),
             images,
             logos,
             views,
@@ -5847,6 +5909,7 @@ fn extract_waiting(s: &mut Session, sheet: u64, wait: bool) -> Result<SheetView>
             cache.dimensions.retain(|id, _| d.dimension(*id).is_some() || d.notes.by_id(*id).is_some() || d.balloons.by_id(*id).is_some());
             let drawn = on.iter().filter_map(|(id, _, centre)| cache.views.get(id).map(|e| (*id, *centre, &e.drawn)));
             let mut assembly = assemble(record, inputs.projection, inputs.symbol_line_group, &text, &inputs.images, &inputs.logos, drawn)?;
+            assembly.weigh(inputs.weights.clone());
             assembly.centre_style = d.centre_style();
             assembly.add_dimensions(inputs.dimensions.iter().filter_map(|(id, _)| cache.dimensions.get(id).map(|e| &e.drawn)));
             // Resolve centre marks against the accepted view frames before sheet content joins.

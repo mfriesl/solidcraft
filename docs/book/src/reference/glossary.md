@@ -909,6 +909,7 @@ as wide (ISO 128). A drawing has one, and a sheet or a view may choose another.
 ### line weight
 
 The width of one *drawing layer*'s lines on the sheet, set over the width its *line group* gives.
+Words and sketch fills have none: a font sizes words, and a fill has no line.
 
 - **In SolidCraft:** `line_weights` of `drawing.create`, `drawing.set` and `drawing.sheet.set`, in
   millimetres or as text with a unit; the **Line weight** column in Drawing Settings.

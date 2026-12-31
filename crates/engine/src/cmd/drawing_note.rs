@@ -402,7 +402,7 @@ pub(crate) fn alone_on_view(
         note,
         text,
         &tips,
-        on.line_group.width_mm(solidcraft_geom::paper::line::Pen::Dimension),
+        on.line_group.width_mm(solidcraft_geom::paper::line::Pen::Notes),
         d.view_terminator(view),
         &PaperFonts::new(&d.font, &d.language, false),
     );

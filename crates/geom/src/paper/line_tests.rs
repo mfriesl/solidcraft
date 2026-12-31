@@ -95,6 +95,18 @@ fn a_weight_sets_its_layer_alone_and_a_sheets_are_over_the_drawings() {
     assert!(Weight::mm(MIN_WEIGHT_MM).is_ok() && Weight::mm(MAX_WEIGHT_MM).is_ok());
 }
 
+/// Notes are as wide as dimensions, whose weight was theirs too before they had one, until they get
+/// their own; a dimension never follows a note.
+#[test]
+fn notes_follow_the_dimensions_until_they_have_a_weight() {
+    let mut weights = LineWeights { dimension: Some(Weight::mm(0.18).unwrap()), ..LineWeights::default() };
+    assert_eq!(Pens::from(LineGroup::Mm0_7).width_mm(Pen::Notes), 0.35);
+    assert_eq!(Pens::new(LineGroup::Mm0_7, weights).width_mm(Pen::Notes), 0.18);
+    weights.notes = Some(Weight::mm(0.3).unwrap());
+    let pens = Pens::new(LineGroup::Mm0_7, weights);
+    assert_eq!((pens.width_mm(Pen::Notes), pens.width_mm(Pen::Dimension)), (0.3, 0.18));
+}
+
 /// A weight is typed in millimetres or inches, and saved as a plain number of millimetres, only the
 /// layers set; a layer's name or an unknown key is refused.
 #[test]

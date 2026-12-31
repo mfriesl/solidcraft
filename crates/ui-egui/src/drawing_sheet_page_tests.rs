@@ -7970,6 +7970,41 @@ fn a_typed_line_weight_is_set_when_its_field_is_left() {
     assert_eq!(state(&h), (Some(0.6), 3), "Esc");
 }
 
+/// Every layer of lines has a weight field in Drawing Settings, down to the last row; words and
+/// fills, which have no line to weigh, have none.
+#[test]
+fn every_layer_of_lines_takes_a_weight_in_drawing_settings() {
+    use solidcraft_engine::geom::paper::line::Pen;
+    let mut h = crate::scenario::Harness::new();
+    h.app.home.open = false;
+    h.app.run("solid.box", json!({"length": 40, "width": 20, "height": 3})).unwrap();
+    crate::drawing_workspace::enter(&mut h.app, true).unwrap();
+    h.frames(4);
+    h.app.run("drawing.create", json!({})).unwrap();
+    crate::toolbar::run_file_row(&mut h.app, "drawing.set");
+    h.frames(3);
+    for (pen, id) in [
+        (Pen::Thread, "ui.drawing_settings.layer_thread"),
+        (Pen::Reference, "ui.drawing_settings.layer_reference"),
+        (Pen::Notes, "ui.drawing_settings.layer_notes"),
+        (Pen::Symbol, "ui.drawing_settings.layer_symbol"),
+        (Pen::TitleBlock, "ui.drawing_settings.layer_title_block"),
+        (Pen::Table, "ui.drawing_settings.layer_table"),
+    ] {
+        let field = format!("dialog:{}", solidcraft_ui_text::tr_by_id(id));
+        h.step(&json!({"click": {"handle": field}})).unwrap_or_else(|e| panic!("{field}: {e}"));
+        h.step(&json!({"text": "0.3"})).unwrap();
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.frames(3);
+        let weight = h.app.session.drawing("test").unwrap().line_weights.get(pen).map(|weight| weight.get());
+        assert_eq!(weight, Some(0.3), "{field}");
+    }
+    for id in ["ui.drawing_settings.layer_text", "ui.drawing_settings.layer_sketch_fill"] {
+        let field = format!("dialog:{}", solidcraft_ui_text::tr_by_id(id));
+        assert!(crate::scenario::handle_at(&field).is_none(), "{field}");
+    }
+}
+
 /// Every colour a path or mesh in `shapes` is painted in, in paint order.
 fn painted_colours(shapes: &[egui::epaint::ClippedShape]) -> Vec<Color32> {
     fn walk(shape: &egui::Shape, out: &mut Vec<Color32>) {

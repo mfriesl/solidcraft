@@ -1096,6 +1096,81 @@ fn line_weights_set_each_layers_width_over_the_line_group_and_are_saved() {
     }
 }
 
+/// Notes, symbols, the border and title block, and tables each take a weight of their own, on every
+/// line they draw, and nothing else on the sheet changes; cleared, the sheet is as it was. Until notes
+/// have one they keep the dimensions' weight.
+#[test]
+fn line_weights_reach_notes_symbols_title_block_and_tables() {
+    let mut s = design();
+    let sheet = run(&mut s, "drawing.create", json!({"template": "iso-a3-part"}))["sheets"][0]["id"].clone();
+    let view = run(&mut s, "drawing.view.base", json!({"sheet": sheet, "view": "front", "scale": "1:1", "position_mm": [150, 150]}))["view"].clone();
+    run(&mut s, "drawing.dimension.add", json!({"view": view, "kind": {"length": {"edge": [20, 0, 10]}}}));
+    let edge = json!({"edge": {"view": view, "edge": [20, 0, 10]}});
+    run(&mut s, "drawing.note.add", json!({"anchor": edge, "at": [30, 30], "content": "Break"}));
+    run(&mut s, "drawing.balloon.add", json!({"view": view, "edge": [20, 0, 10], "at": [-40, 30]}));
+    let row = run(&mut s, "drawing.revision.add", json!({"set": {}}))["row"].clone();
+    run(&mut s, "drawing.revision.tag.add", json!({"row": row, "sheet": sheet, "at": [40, 40]}));
+    run(&mut s, "drawing.table.add", json!({"sheet": sheet, "kind": "parts_list"}));
+    run(&mut s, "drawing.table.add", json!({"sheet": sheet, "kind": "revision", "set": {"place": {"at": [30, 250]}}}));
+    let controls = json!({"edge": [20, 0, 10]});
+    run(
+        &mut s,
+        "drawing.gdt.frame.add",
+        json!({"view": view, "controls": controls, "at": [40, -30], "characteristic": "flatness", "tolerance_mm": 0.05}),
+    );
+    let pieces = json!([
+        {"stroke": {"path": [{"type": "line", "a": [0, 0], "b": [8, 0]}], "line": "visible"}},
+        {"stroke": {"path": [{"type": "line", "a": [0, 0], "b": [0, 8]}], "line": "thin"}}
+    ]);
+    let symbol = run(&mut s, "drawing.symbol.define", json!({"name": "Corner", "pieces": pieces}))["symbol"].clone();
+    run(&mut s, "drawing.symbol.place", json!({"symbol": symbol, "anchor": {"sheet": sheet}, "at": [60, 60]}));
+    run(&mut s, "drawing.symbol.place", json!({"symbol": symbol, "anchor": edge, "at": [-30, -30]}));
+
+    // The widths each kind of group draws its strokes in, smallest first.
+    let widths = |s: &mut Session| -> std::collections::BTreeMap<String, Vec<f64>> {
+        let reply = run(s, "drawing.scene", json!({"sheet": sheet}));
+        let mut out = std::collections::BTreeMap::<String, Vec<f64>>::new();
+        for group in reply["scene"]["groups"].as_array().unwrap() {
+            let own = out.entry(group["kind"].as_str().unwrap().to_string()).or_default();
+            own.extend(group["items"].as_array().unwrap().iter().filter_map(|item| item["width_mm"].as_f64()));
+        }
+        for own in out.values_mut() {
+            own.sort_by(f64::total_cmp);
+            own.dedup();
+        }
+        out
+    };
+    let before = widths(&mut s);
+    assert_eq!(before["placed_symbol"], [0.25, 0.5]);
+    assert!(before["title_block"].len() > 1 && before["parts_list"].len() > 1, "{before:?}");
+    for (layer, kinds) in [
+        ("notes", &["note", "balloon", "revision_tag"][..]),
+        ("symbol", &["feature_frame", "placed_symbol"][..]),
+        ("title_block", &["drawing_border", "title_block"][..]),
+        ("table", &["parts_list", "revision_table"][..]),
+    ] {
+        run(&mut s, "drawing.set", json!({"line_weights": {layer: 0.42}}));
+        let mut wanted = before.clone();
+        for kind in kinds {
+            assert!(wanted.insert(kind.to_string(), vec![0.42]).is_some_and(|had| !had.is_empty()), "{kind} is on the sheet");
+        }
+        assert_eq!(widths(&mut s), wanted, "{layer}");
+        // The sheet's own weight wins over the drawing's.
+        run(&mut s, "drawing.sheet.set", json!({"sheet": sheet, "line_weights": {layer: 0.3}}));
+        assert!(kinds.iter().all(|kind| widths(&mut s)[*kind] == [0.3]), "{layer} on its sheet");
+        run(&mut s, "drawing.sheet.set", json!({"sheet": sheet, "line_weights": null}));
+        run(&mut s, "drawing.set", json!({"line_weights": null}));
+        assert_eq!(widths(&mut s), before, "{layer} cleared");
+    }
+
+    run(&mut s, "drawing.set", json!({"line_weights": {"dimension": 0.18}}));
+    let followed = widths(&mut s);
+    assert_eq!((&followed["dimension"], &followed["note"], &followed["balloon"]), (&vec![0.18], &vec![0.18], &vec![0.18]));
+    run(&mut s, "drawing.set", json!({"line_weights": {"notes": 0.3}}));
+    let own = widths(&mut s);
+    assert_eq!((&own["dimension"], &own["note"], &own["revision_tag"]), (&vec![0.18], &vec![0.3], &vec![0.3]));
+}
+
 /// A section's cut outline (#25625) is drawn only with a weight of its own: then each cut face's
 /// outline is one closed stroke at that width, under the view's own edges, and a section without it
 /// draws as before.

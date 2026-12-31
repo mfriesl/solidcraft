@@ -28,7 +28,7 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("drawing.sketch.line_weight", "Sketch Line Weight", crate::checked!("drawing.sketch.line_weight", line_weight))
         .in_drawing().doc_only().icon("settings")
         .contract(&contract::LINE_WEIGHT).output(output_schema_for::<contract::Reading>)
-        .params("sketch: exact encoded sketch id in the open drawing, not being edited and not part of its sheet's format; curves?: [local curve ids] (none: the whole sketch); line: a layer's name (visible, hidden, tangent, centre, dimension, section_line, hatching, section_outline, sketch: drawn as the drawing's weight for it), a width of its own (a number of millimetres from 0.05 to 2.11, or text such as \"0.014 in\"), or null (a curve follows the sketch again, the sketch the drawing's sketch layer). A curve's own choice wins over the sketch's. → the sketch's reading. One drawing undo step, none when nothing changes."),
+        .params("sketch: exact encoded sketch id in the open drawing, not being edited and not part of its sheet's format; curves?: [local curve ids] (none: the whole sketch); line: a layer's name (visible, hidden, tangent, centre, dimension, section_line, hatching, section_outline, sketch, thread, reference, notes, symbol, title_block, table: drawn as the drawing's weight for it), a width of its own (a number of millimetres from 0.05 to 2.11, or text such as \"0.014 in\"), or null (a curve follows the sketch again, the sketch the drawing's sketch layer). A curve's own choice wins over the sketch's. → the sketch's reading. One drawing undo step, none when nothing changes."),
 
 ];
 

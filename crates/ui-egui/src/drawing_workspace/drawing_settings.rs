@@ -28,7 +28,7 @@ pub(crate) struct Settings {
     font_filter: String,
     /// The text typed in each line weight's field, in [`Pen::ALL`]'s order, and the weights it was
     /// filled from: filled again when the drawing's weights change (a change here, an undo, a redo).
-    weights: ([String; 9], Option<LineWeights>),
+    weights: ([String; Pen::ALL.len()], Option<LineWeights>),
     /// The colour being picked for a layer, not yet saved: a drag in the picker is one undo step, run
     /// when the button is let go.
     colour: Option<(Layer, [u8; 3])>,
@@ -211,8 +211,8 @@ fn rows(ui: &mut egui::Ui, drawing: &Drawing, font_filter: &mut String, note: Op
 }
 
 /// The lines' section: the line group, then a table of the layers, each with the weight that goes
-/// over the group's (#25625) and its colour (#33220). A layer with no weight of its own yet says it
-/// is automatic. The key and value `drawing.set` takes for the one changed.
+/// over the group's (#25625) and its colour (#33220). A layer with no lines to weigh, words and
+/// fills, says its weight is automatic. The key and value `drawing.set` takes for the one changed.
 fn layer_rows(ui: &mut egui::Ui, drawing: &Drawing, inks: &SheetInks, settings: &mut Settings) -> Option<(&'static str, Value)> {
     let Settings { weights: (texts, filled), colour: picking, .. } = settings;
     // Only a field whose saved weight changed is refilled, so text typed in another and not yet
@@ -230,7 +230,6 @@ fn layer_rows(ui: &mut egui::Ui, drawing: &Drawing, inks: &SheetInks, settings: 
     ui.separator();
     ui_kit::text(ui, tr!("ui.drawing_settings.layers"), ui_kit::Text::Note("drawing_settings_layers"));
     let mut change = line_group_row(ui, drawing);
-    let group = Pens::from(drawing.line_group);
     ui_kit::text(ui, tr!("ui.drawing_settings.layer_overrides"), ui_kit::Text::Note("drawing_settings_layer_overrides"));
     let t = solidcraft_theme::Tokens::get();
     // The swatch, the gap and the reset button, so the column is never narrower than they are.
@@ -251,11 +250,11 @@ fn layer_rows(ui: &mut egui::Ui, drawing: &Drawing, inks: &SheetInks, settings: 
                     ui_kit::named_control(ui, label, |ui| match layer {
                         Layer::Pen(pen) => {
                             let at = Pen::ALL.iter().position(|of| *of == pen)?;
-                            let weight = layer_weight(ui, texts.get_mut(at)?, group.width_mm(pen), drawing.line_weights.get(pen))?;
+                            let weight = layer_weight(ui, texts.get_mut(at)?, &weight_hint(drawing, pen), drawing.line_weights.get(pen))?;
                             Some(json!({ pen.name(): weight }))
                         }
-                        // No weight of its own yet: it draws at the width its kind of thing has.
-                        _ => {
+                        // A font sizes words and a fill is solid: neither has a line to weigh.
+                        Layer::Text | Layer::SketchFill => {
                             ui_kit::text(ui, tr!("ui.drawing_panel.auto"), ui_kit::Text::Cell);
                             None
                         }
@@ -271,6 +270,7 @@ fn layer_rows(ui: &mut egui::Ui, drawing: &Drawing, inks: &SheetInks, settings: 
         }
     });
     help(ui, tr!("ui.drawing_settings.layers"), "ui.drawing_settings.line_weights_help");
+    help(ui, tr!("ui.drawing_settings.layers"), "ui.drawing_settings.line_weights_layers_help");
     help(ui, tr!("ui.drawing_settings.layers"), "ui.drawing_settings.line_colours_help");
     change
 }
@@ -288,15 +288,29 @@ fn line_group_row(ui: &mut egui::Ui, drawing: &Drawing) -> Option<(&'static str,
     picked.and_then(|index| LineGroup::NAMES.get(index)).map(|name| ("line_group", json!(name)))
 }
 
-/// A layer's weight in millimetres, or empty for the line group's `width`, which its hint shows. Enter,
+/// What a layer with no weight of its own draws at, for its empty field: the line group's width; for
+/// notes, the weight they follow while the dimensions have one; and for symbols, the title block and
+/// tables, whose lines have widths of their own, that it is automatic.
+fn weight_hint(drawing: &Drawing, pen: Pen) -> String {
+    if matches!(pen, Pen::Symbol | Pen::TitleBlock | Pen::Table) {
+        return tr!("ui.drawing_panel.auto").to_string();
+    }
+    let mut weights = drawing.line_weights;
+    weights.set(pen, None);
+    let width = format!("{} mm", trimmed(Pens::new(drawing.line_group, weights).width_mm(pen)));
+    if pen == Pen::Notes && weights.dimension.is_some() {
+        return tr!("ui.drawing_settings.line_weight_as_dimensions", width = width.as_str());
+    }
+    tr!("ui.drawing_settings.line_weight_hint", width = width.as_str())
+}
+
+/// A layer's weight in millimetres, or empty for what it has without one, which its `hint` says. Enter,
 /// Tab or a click elsewhere sets it, as in Sheet Settings: the value `drawing.set` takes, `null` for an
 /// emptied field. Esc puts the `saved` one back. A field that can't be read is sent as typed, so the
 /// engine's refusal says why on the status line. One that reads as what is saved sends nothing, so
 /// passing through a field is no undo step.
-fn layer_weight(ui: &mut egui::Ui, text: &mut String, width: f64, saved: Option<Weight>) -> Option<Value> {
-    let width = format!("{} mm", trimmed(width));
-    let hint = tr!("ui.drawing_settings.line_weight_hint", width = width.as_str());
-    let (enter, response) = ui_kit::checked_field(ui, text, &hint, false);
+fn layer_weight(ui: &mut egui::Ui, text: &mut String, hint: &str, saved: Option<Weight>) -> Option<Value> {
+    let (enter, response) = ui_kit::checked_field(ui, text, hint, false);
     if !enter && !response.lost_focus() {
         return None;
     }
@@ -364,13 +378,13 @@ fn layer_label(layer: Layer) -> &'static str {
         Layer::Pen(Pen::SectionOutline) => "ui.drawing_settings.layer_section_outline",
         Layer::Pen(Pen::Sketch) => "ui.drawing_settings.layer_sketch",
         Layer::Text => "ui.drawing_settings.layer_text",
-        Layer::Thread => "ui.drawing_settings.layer_thread",
-        Layer::Reference => "ui.drawing_settings.layer_reference",
-        Layer::Notes => "ui.drawing_settings.layer_notes",
-        Layer::Symbol => "ui.drawing_settings.layer_symbol",
+        Layer::Pen(Pen::Thread) => "ui.drawing_settings.layer_thread",
+        Layer::Pen(Pen::Reference) => "ui.drawing_settings.layer_reference",
+        Layer::Pen(Pen::Notes) => "ui.drawing_settings.layer_notes",
+        Layer::Pen(Pen::Symbol) => "ui.drawing_settings.layer_symbol",
         Layer::SketchFill => "ui.drawing_settings.layer_sketch_fill",
-        Layer::TitleBlock => "ui.drawing_settings.layer_title_block",
-        Layer::Table => "ui.drawing_settings.layer_table",
+        Layer::Pen(Pen::TitleBlock) => "ui.drawing_settings.layer_title_block",
+        Layer::Pen(Pen::Table) => "ui.drawing_settings.layer_table",
     }
 }
 

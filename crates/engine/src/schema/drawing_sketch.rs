@@ -40,7 +40,8 @@ pub struct LineWeight {
     #[serde(default)]
     pub curves: Option<Vec<String>>,
     /// A layer's name (`visible`, `hidden`, `tangent`, `centre`, `dimension`, `section_line`,
-    /// `hatching`, `section_outline`, `sketch`), a width in millimetres from 0.05 to 2.11, text with `mm`, `in` or `"`,
+    /// `hatching`, `section_outline`, `sketch`, `thread`, `reference`, `notes`, `symbol`,
+    /// `title_block`, `table`), a width in millimetres from 0.05 to 2.11, text with `mm`, `in` or `"`,
     /// or `null`: the curves follow the sketch's choice again, the sketch the `sketch` layer.
     pub line: serde_json::Value,
 }
