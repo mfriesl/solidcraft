@@ -1,0 +1,74 @@
+{
+  "en": {
+    "ui.drawing_settings.column_type": "Line type",
+    "ui.drawing_settings.line_types_help": "Automatic draws each line as its kind: hidden edges dashed, center lines as chain lines. A chain line is a long dash and a dot. A double chain line has two dots, as a phantom line. Arrowheads, the ends of a section line and symbols' own dashes stay as they are. The line types show on the sheet and in every export, and a template keeps them.",
+    "ui.drawing_settings.type_chain": "Chain",
+    "ui.drawing_settings.type_continuous": "Continuous",
+    "ui.drawing_settings.type_dashed": "Dashed",
+    "ui.drawing_settings.type_dotted": "Dotted",
+    "ui.drawing_settings.type_double_chain": "Double chain"
+  },
+  "de": {
+    "ui.drawing_settings.column_type": "Linienart",
+    "ui.drawing_settings.line_types_help": "Automatisch zeichnet jede Linie nach ihrer Art: verdeckte Kanten gestrichelt, Mittellinien als Strichpunktlinien. Eine Strichpunktlinie ist ein langer Strich und ein Punkt, eine Strich-Zweipunktlinie hat zwei Punkte. Pfeilspitzen, die Enden einer Schnittlinie und die eigenen Striche von Symbolen bleiben, wie sie sind. Die Linienarten erscheinen auf dem Blatt und in jedem Export, und eine Vorlage behält sie.",
+    "ui.drawing_settings.type_chain": "Strichpunkt",
+    "ui.drawing_settings.type_continuous": "Durchgezogen",
+    "ui.drawing_settings.type_dashed": "Gestrichelt",
+    "ui.drawing_settings.type_dotted": "Gepunktet",
+    "ui.drawing_settings.type_double_chain": "Strich-Zweipunkt"
+  },
+  "ar": {
+    "ui.drawing_settings.column_type": "نوع الخط",
+    "ui.drawing_settings.line_types_help": "الوضع التلقائي يرسم كل خط حسب نوعه: الحواف المخفية متقطعة وخطوط المركز كخطوط محورية. الخط المحوري شرطة طويلة ونقطة، والمزدوج له نقطتان. تبقى رؤوس الأسهم وأطراف خط القطع وشرطات الرموز كما هي. تظهر أنواع الخطوط على الورقة وفي كل تصدير، ويحتفظ بها القالب.",
+    "ui.drawing_settings.type_chain": "خط محوري",
+    "ui.drawing_settings.type_continuous": "متصل",
+    "ui.drawing_settings.type_dashed": "متقطع",
+    "ui.drawing_settings.type_dotted": "منقط",
+    "ui.drawing_settings.type_double_chain": "خط محوري مزدوج النقاط"
+  },
+  "he": {
+    "ui.drawing_settings.column_type": "סוג קו",
+    "ui.drawing_settings.line_types_help": "אוטומטי משרטט כל קו לפי סוגו: קצוות נסתרים מקווקווים וקווי מרכז כקו־נקודה. קו־נקודה הוא קו ארוך ונקודה, ובקו־שתי נקודות יש שתי נקודות. ראשי חצים, קצות קו חתך והקווקוו של הסמלים עצמם נשארים כפי שהם. סוגי הקווים מופיעים בגיליון ובכל ייצוא, ותבנית שומרת אותם.",
+    "ui.drawing_settings.type_chain": "קו־נקודה",
+    "ui.drawing_settings.type_continuous": "רציף",
+    "ui.drawing_settings.type_dashed": "מקווקו",
+    "ui.drawing_settings.type_dotted": "מנוקד",
+    "ui.drawing_settings.type_double_chain": "קו־שתי נקודות"
+  },
+  "ja": {
+    "ui.drawing_settings.column_type": "線種",
+    "ui.drawing_settings.line_types_help": "自動では、線はその種類に応じて描かれます。隠れ線は破線、中心線は一点鎖線です。一点鎖線は長い線と点、二点鎖線は長い線と二つの点の繰り返しです。矢印、切断線の端、記号自体の破線は変わりません。線種はシートとすべての書き出しに表示され、テンプレートに保存されます。",
+    "ui.drawing_settings.type_chain": "一点鎖線",
+    "ui.drawing_settings.type_continuous": "実線",
+    "ui.drawing_settings.type_dashed": "破線",
+    "ui.drawing_settings.type_dotted": "点線",
+    "ui.drawing_settings.type_double_chain": "二点鎖線"
+  },
+  "ko": {
+    "ui.drawing_settings.column_type": "선 종류",
+    "ui.drawing_settings.line_types_help": "자동은 각 선을 종류에 맞게 그립니다. 숨은선은 파선, 중심선은 1점 쇄선입니다. 1점 쇄선은 긴 선과 점 하나, 2점 쇄선은 긴 선과 점 두 개의 반복입니다. 화살촉, 절단선의 끝, 기호 자체의 파선은 그대로 유지됩니다. 선 종류는 시트와 모든 내보내기에 표시되며 템플릿에 저장됩니다.",
+    "ui.drawing_settings.type_chain": "1점 쇄선",
+    "ui.drawing_settings.type_continuous": "실선",
+    "ui.drawing_settings.type_dashed": "파선",
+    "ui.drawing_settings.type_dotted": "점선",
+    "ui.drawing_settings.type_double_chain": "2점 쇄선"
+  },
+  "vi": {
+    "ui.drawing_settings.column_type": "Kiểu đường",
+    "ui.drawing_settings.line_types_help": "Tự động vẽ mỗi đường theo loại của nó: cạnh khuất là nét đứt, đường tâm là đường gạch chấm. Đường gạch chấm gồm một gạch dài và một chấm, đường gạch hai chấm có hai chấm. Đầu mũi tên, hai đầu đường cắt và nét đứt riêng của ký hiệu giữ nguyên. Kiểu đường hiện trên tờ và trong mọi tệp xuất, và mẫu giữ lại chúng.",
+    "ui.drawing_settings.type_chain": "Gạch chấm",
+    "ui.drawing_settings.type_continuous": "Liền",
+    "ui.drawing_settings.type_dashed": "Nét đứt",
+    "ui.drawing_settings.type_dotted": "Chấm",
+    "ui.drawing_settings.type_double_chain": "Gạch hai chấm"
+  },
+  "zh": {
+    "ui.drawing_settings.column_type": "线型",
+    "ui.drawing_settings.line_types_help": "自动按每条线的种类绘制：隐藏边为虚线，中心线为点划线。点划线是一长划加一点，双点划线有两点。箭头、剖切线的两端和符号自身的虚线保持不变。线型会显示在图纸和所有导出文件中，并保存在模板里。",
+    "ui.drawing_settings.type_chain": "点划线",
+    "ui.drawing_settings.type_continuous": "实线",
+    "ui.drawing_settings.type_dashed": "虚线",
+    "ui.drawing_settings.type_dotted": "点线",
+    "ui.drawing_settings.type_double_chain": "双点划线"
+  }
+}

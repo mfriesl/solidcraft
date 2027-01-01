@@ -135,6 +135,7 @@ pub mod fill;
 mod images;
 #[path = "drawing_scene_kept.rs"]
 mod kept;
+pub(crate) mod line_types;
 use kept::{Kept, KeptFill, KeptLines, KeptSketch};
 pub mod sketch;
 pub mod symbol;
@@ -1806,6 +1807,7 @@ fn built_sheet(
     };
     let dimensions = draw_dimensions(s, Some(&mut sessions), drawing, &wanted, |view| Some((*frames.get(&view)?, group(view)?)), shape, true);
     assembly.centre_style = drawing.centre_style();
+    assembly.line_types = line_types::SheetLineTypes::of(drawing, sheet, is_iso_a_sheet(record), &on);
     assembly.add_dimensions(dimensions.iter());
     let datum_lines = dimension_lines(dimensions.iter());
     // Kept for recording through a view the sheet placed only: another's were read without a frame.
@@ -4011,6 +4013,10 @@ struct Assembly {
     /// The weights of the layers whose lines have widths of their own, for the symbols and tables
     /// that join.
     weights: OwnWeights,
+    /// The line types of the sheet's layers, for its lines once all have joined ([`Assembly::finish`]).
+    line_types: line_types::SheetLineTypes,
+    /// The view each annotation, sketch and symbol that joined is drawn for, by its id.
+    drawn_for: BTreeMap<u64, u64>,
     balloons: Vec<BalloonState>,
     tags: Vec<TagState>,
     sketches: Vec<SketchState>,
@@ -4103,6 +4109,7 @@ impl Assembly {
                 (Some(centre), Some(group)) => match self.add(group, &one.fonts, centre, DrawnFor::View) {
                     Ok(bounds_mm) => {
                         drawn = true;
+                        self.drawn_for.insert(one.dimension, one.view);
                         self.beside.entry(one.view).or_default().push(Aabb2 { min: bounds_mm.min - centre, max: bounds_mm.max - centre });
                         let text: Vec<_> = one.layout.text_boxes.iter().map(|corners| corners.map(|p| p + centre)).collect();
                         self.over.extend(&text);
@@ -4271,6 +4278,7 @@ impl Assembly {
             };
             match self.add(&group, &mark.fonts, Vec2::ZERO, DrawnFor::View) {
                 Ok(bounds_mm) => {
+                    self.drawn_for.insert(mark.object, mark.view);
                     if mark.object != mark.view {
                         self.objects.extend(SheetObject::on_paper(mark.object, mark.kind, bounds_mm, None).map(banded(DrawnFor::View)));
                     } else if let Some((reference, line)) = mark.rim
@@ -4460,6 +4468,7 @@ impl Assembly {
     fn add_sketches<K: Borrow<DrawnSketch>>(&mut self, sketches: impl Iterator<Item = (u64, K)>, turn: impl Fn(u64) -> f64) {
         for (sketch, drawn) in sketches {
             let drawn = drawn.borrow();
+            self.drawn_for.extend(drawn.view.map(|view| (sketch, view)));
             let mut status = drawn.status.clone();
             if let Some(group) = &drawn.group {
                 let admitted = match drawn.view {
@@ -4519,6 +4528,7 @@ impl Assembly {
             if group.items.is_empty() {
                 continue;
             }
+            self.drawn_for.extend(view.map(|view| (object, view)));
             let of = if view.is_some() { DrawnFor::View } else { DrawnFor::Sheet };
             match self.admit(&group, &fonts, of, || group.clone()) {
                 Ok(bounds_mm) => {
@@ -4570,10 +4580,12 @@ impl Assembly {
     }
 
     /// The scene with its groups in paint order ([`in_paint_order`]), checked whole, and its objects in
-    /// the same order. The views' perforation holes join here, the last of all ([`Assembly::add_holes`]).
+    /// the same order. The views' perforation holes join here, the last of all ([`Assembly::add_holes`]);
+    /// then every line is drawn in its layer's type.
     #[allow(clippy::type_complexity)]
     fn finish(mut self) -> Result<(Scene, Vec<ViewState>, Vec<SheetObject>, Vec<DimensionState>, Vec<NoteState>, Vec<BalloonState>)> {
         self.add_holes();
+        self.line_types.draw(self.groups.iter_mut().map(|(_, group)| group), &self.drawn_for);
         let mut scene = self.scene;
         let (groups, objects) = in_paint_order(self.groups, self.objects, &scene.fonts);
         scene.groups = groups;
@@ -4740,6 +4752,8 @@ fn assemble<D: Borrow<Drawn>>(
         over: Vec::new(),
         gap_spares: BTreeMap::new(),
         centre_style: CentreStyle::DEFAULT,
+        line_types: Default::default(),
+        drawn_for: BTreeMap::new(),
         weights,
     };
     let views: Vec<(u64, Vec2, D)> = views.collect();
@@ -5662,6 +5676,7 @@ struct Inputs {
     projection: Projection,
     symbol_line_group: Option<LineGroup>,
     weights: OwnWeights,
+    line_types: line_types::SheetLineTypes,
     images: Vec<Group>,
     logos: Vec<Item>,
     views: Vec<(u64, u64, Vec2)>,
@@ -6010,6 +6025,7 @@ impl Cache {
             projection: d.projection,
             symbol_line_group: projection_symbol_line_group(record, d.line_group),
             weights: OwnWeights::of(d, record.id, on),
+            line_types: line_types::SheetLineTypes::of(d, record.id, is_iso_a_sheet(record), on),
             images,
             logos,
             views,
@@ -6367,6 +6383,7 @@ fn extract_waiting(s: &mut Session, sheet: u64, wait: bool) -> Result<SheetView>
             let mut assembly =
                 assemble(record, inputs.projection, inputs.symbol_line_group, inputs.weights.clone(), &text, &inputs.images, &inputs.logos, drawn)?;
             assembly.centre_style = d.centre_style();
+            assembly.line_types = inputs.line_types.clone();
             assembly.add_dimensions(inputs.dimensions.iter().filter_map(|(id, _)| cache.dimensions.get(id).map(|e| &e.drawn)));
             // Resolve centre marks against the accepted view frames before sheet content joins.
             let datum_lines = dimension_lines(inputs.dimensions.iter().filter_map(|(id, _)| cache.dimensions.get(id).map(|e| &e.drawn)));

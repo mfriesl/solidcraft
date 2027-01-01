@@ -289,3 +289,20 @@ fn a_png_colours_its_lines_only_when_it_holds_colour() {
     assert_eq!(kinds.at(25, 20), SheetLines::LIGHT.hidden);
     assert_eq!(black.at(25, 20), [0, 0, 0]);
 }
+
+/// A stroke that names its layer keeps the role of what it shows, whatever line type the layer has: a
+/// visible edge drawn dashed stays ink, and a hidden one drawn continuous keeps the hidden lines' colour.
+#[test]
+fn a_layers_line_type_keeps_its_role() {
+    use solidcraft_geom::paper::line::Pen;
+    let role = |lengths: Option<usize>, pen: Pen| {
+        MarkInk::new(ObjectKind::View, Shape::Stroke { dashes: lengths }, Some(solidcraft_geom::paper::line::Layer::Pen(pen))).role
+    };
+    assert_eq!([role(None, Pen::Visible), role(Some(2), Pen::Visible), role(Some(4), Pen::Tangent)], [LineRole::Ink; 3]);
+    assert_eq!([role(None, Pen::Hidden), role(Some(2), Pen::Hidden), role(Some(4), Pen::Hidden)], [LineRole::Hidden; 3]);
+    assert_eq!([role(None, Pen::Centre), role(Some(2), Pen::Centre)], [LineRole::Centre; 2]);
+    assert_eq!(
+        [role(None, Pen::Reference), role(Some(2), Pen::Reference), role(Some(6), Pen::Reference)],
+        [LineRole::Ink, LineRole::Ink, LineRole::Centre]
+    );
+}

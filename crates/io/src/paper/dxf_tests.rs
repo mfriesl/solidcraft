@@ -349,3 +349,50 @@ fn a_sheet_of_dense_text_within_the_scene_budget_is_written() {
     assert_eq!(written.len(), (RUNS * PER_RUN * 8) as usize);
     assert!(written.iter().all(|(kind, layer, _)| kind == "SPLINE" && layer == "TEXT"));
 }
+
+/// A line whose layer has another line type is on the DXF layer of what it shows, in a linetype of its
+/// own: a visible edge drawn dashed is not among the hidden edges, and a hidden one drawn continuous
+/// still is. A line in its layer's own type names none.
+#[test]
+fn a_layers_line_type_is_the_entitys_own() {
+    use solidcraft_geom::paper::line::{Layer as On, Pen};
+    let on = |y: f64, lengths: &[f64], pen: Option<Pen>| {
+        let mut item = stroke(y, 0.5, (!lengths.is_empty()).then(|| lengths.to_vec()));
+        if let Item::Stroke { layer, .. } = &mut item {
+            *layer = pen.map(On::Pen);
+        }
+        item
+    };
+    let (dashed, chain) = ([6.0, 1.5], [12.0, 1.5, 0.25, 1.5]);
+    let view = vec![
+        on(10.0, &dashed, Some(Pen::Visible)),
+        on(20.0, &[], Some(Pen::Hidden)),
+        on(30.0, &dashed, None),
+        on(40.0, &chain, Some(Pen::Reference)),
+    ];
+    let centres = vec![on(50.0, &[], Some(Pen::Centre)), on(60.0, &dashed, Some(Pen::Centre)), on(70.0, &chain, None)];
+    let groups = vec![Group { object: 1, kind: ObjectKind::View, items: view }, Group { object: 2, kind: ObjectKind::CentreLine, items: centres }];
+    let (text, _) = paper_dxf(&Scene::new(p(200.0, 100.0), groups).prepare().unwrap(), &|_| 0.5).unwrap();
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let pairs: Vec<(&str, &str)> = lines.chunks(2).filter_map(|c| Some((c[0], *c.get(1)?))).collect();
+    let from = pairs.iter().position(|pair| *pair == ("2", "ENTITIES")).unwrap();
+    let mut drawn: Vec<(&str, Option<&str>)> = Vec::new();
+    for (code, value) in &pairs[from..] {
+        match *code {
+            "8" => drawn.push((value, None)),
+            "6" => drawn.last_mut().unwrap().1 = Some(value),
+            "0" if *value == "ENDSEC" => break,
+            _ => {}
+        }
+    }
+    let expected = [
+        ("VISIBLE", Some("HIDDEN")),
+        ("HIDDEN", Some("Continuous")),
+        ("HIDDEN", None),
+        ("DASHED", None),
+        ("DASHED", Some("Continuous")),
+        ("DASHED", Some("HIDDEN")),
+        ("DASHED", None),
+    ];
+    assert_eq!(drawn, expected);
+}

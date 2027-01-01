@@ -6,7 +6,7 @@
 
 use serde_json::{Value, json};
 use solidcraft_engine::doc::drawing::{Drawing, Updates};
-use solidcraft_engine::geom::paper::line::{Layer, LineGroup, LineWeights, Pen, Pens, Weight};
+use solidcraft_engine::geom::paper::line::{Layer, LineGroup, LineType, LineWeights, Pen, Pens, Weight};
 use solidcraft_engine::geom::{cell::Projection, date::DateFormat};
 use solidcraft_engine::io::paper::MarkInk;
 
@@ -125,7 +125,7 @@ pub(super) fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let inks = sheet_colours(app).2;
     // One frame can ask for two: a click on another control also sets the weight it leaves.
     let mut changes = Vec::new();
-    let closed = ui_kit::Window::new(egui::Id::unique("sc_drawing_settings"), "settings", tr!("cmd.drawing_set")).cards(2.0).show_body(ctx, |ui| {
+    let closed = ui_kit::Window::new(egui::Id::unique("sc_drawing_settings"), "settings", tr!("cmd.drawing_set")).cards(2.3).show_body(ctx, |ui| {
         rows(ui, &drawing, &mut settings.font_filter, note.as_deref(), &mut changes);
         layer_rows(ui, &drawing, &inks, &mut settings, &mut changes);
     });
@@ -211,8 +211,8 @@ fn rows(ui: &mut egui::Ui, drawing: &Drawing, font_filter: &mut String, note: Op
 }
 
 /// The lines' section: the line group, then a table of the layers, each with the weight that goes
-/// over the group's (#25625) and its colour (#33220). A layer with no lines to weigh, words and
-/// fills, says its weight is automatic. What is changed goes onto `changes`.
+/// over the group's (#25625), its line type and its colour (#33220). A layer with no lines, words and
+/// fills, says its weight and line type are automatic. What is changed goes onto `changes`.
 fn layer_rows(ui: &mut egui::Ui, drawing: &Drawing, inks: &SheetInks, settings: &mut Settings, changes: &mut Changes) {
     let Settings { weights: (texts, filled), colour: picking, .. } = settings;
     // Only a field whose saved weight changed is refilled, so text typed in another and not yet
@@ -237,6 +237,7 @@ fn layer_rows(ui: &mut egui::Ui, drawing: &Drawing, inks: &SheetInks, settings: 
     let columns = [
         ui_kit::Column::new(tr!("ui.drawing_settings.column_layer"), 1.0).flex(),
         ui_kit::Column::new(tr!("ui.drawing_settings.column_weight"), 1.0).flex(),
+        ui_kit::Column::new(tr!("ui.drawing_settings.column_type"), 1.0).flex(),
         ui_kit::Column::new(tr!("ui.drawing_settings.column_colour"), 0.0).min_content_width(colour),
     ];
     ui_kit::table_fitted(ui, "drawing_layers", &columns, "", |ui, table| {
@@ -263,6 +264,21 @@ fn layer_rows(ui: &mut egui::Ui, drawing: &Drawing, inks: &SheetInks, settings: 
                 if let Some(weight) = weight {
                     changes.push(("line_weights", weight));
                 }
+                // Named apart from the weight's field, which has the layer's name alone.
+                let type_name = format!("{label}: {}", tr!("ui.drawing_settings.column_type"));
+                let line_type = row.cell(|ui| {
+                    ui_kit::named_control(ui, &type_name, |ui| match layer {
+                        Layer::Pen(pen) => layer_type(ui, drawing, pen),
+                        // A font draws words and a fill is solid: neither has a line to dash.
+                        Layer::Text | Layer::SketchFill => {
+                            ui_kit::text(ui, tr!("ui.drawing_panel.auto"), ui_kit::Text::Cell);
+                            None
+                        }
+                    })
+                });
+                if let Some(line_type) = line_type {
+                    changes.push(("line_types", json!({ layer.name(): line_type.map(LineType::name) })));
+                }
                 if let Some(colour) = row.cell(|ui| ui_kit::named_control(ui, label, |ui| layer_colour(ui, drawing, inks, layer, picking))) {
                     changes.push(("line_colours", json!({ layer.name(): colour })));
                 }
@@ -271,6 +287,7 @@ fn layer_rows(ui: &mut egui::Ui, drawing: &Drawing, inks: &SheetInks, settings: 
     });
     help(ui, tr!("ui.drawing_settings.layers"), "ui.drawing_settings.line_weights_help");
     help(ui, tr!("ui.drawing_settings.layers"), "ui.drawing_settings.line_weights_layers_help");
+    help(ui, tr!("ui.drawing_settings.layers"), "ui.drawing_settings.line_types_help");
     help(ui, tr!("ui.drawing_settings.layers"), "ui.drawing_settings.line_colours_help");
 }
 
@@ -285,6 +302,38 @@ fn line_group_row(ui: &mut egui::Ui, drawing: &Drawing) -> Option<(&'static str,
     let picked = pick(ui, label, "drawing_settings_line_group", &current, options, selected);
     help(ui, label, "ui.drawing_settings.line_group_help");
     picked.and_then(|index| LineGroup::NAMES.get(index)).map(|name| ("line_group", json!(name)))
+}
+
+/// A layer's line type: a list of every type, after the one each of its lines has by what it shows. What
+/// was picked, when it isn't the drawing's already: none within for that first entry. Its handle is
+/// `dialog:{layer's label}: {column's title}`, and an entry's
+/// `dialog:list:drawing_settings_line_type:{layer}:{type}`, `automatic` for the first.
+fn layer_type(ui: &mut egui::Ui, drawing: &Drawing, pen: Pen) -> Option<Option<LineType>> {
+    let saved = drawing.line_types.get(pen);
+    let id = format!("drawing_settings_line_type:{}", pen.name());
+    let mut picked = None;
+    ui_kit::dropdown_menu(ui, &id, type_label(saved), |ui| {
+        for of in std::iter::once(None).chain(LineType::ALL.iter().copied().map(Some)) {
+            let key = of.map_or("automatic", LineType::name);
+            if ui_kit::list_picker(ui, &format!("{id}:{key}"), type_label(of), of == saved).clicked() {
+                picked = Some(of);
+                ui.close();
+            }
+        }
+    });
+    picked.filter(|of| *of != saved)
+}
+
+/// A line type's name in the window, or that it is automatic for none.
+fn type_label(of: Option<LineType>) -> &'static str {
+    match of {
+        None => tr!("ui.drawing_panel.auto"),
+        Some(LineType::Continuous) => tr!("ui.drawing_settings.type_continuous"),
+        Some(LineType::Dashed) => tr!("ui.drawing_settings.type_dashed"),
+        Some(LineType::Dotted) => tr!("ui.drawing_settings.type_dotted"),
+        Some(LineType::Chain) => tr!("ui.drawing_settings.type_chain"),
+        Some(LineType::DoubleChain) => tr!("ui.drawing_settings.type_double_chain"),
+    }
 }
 
 /// What a layer with no weight of its own draws at, for its empty field: the line group's width; for

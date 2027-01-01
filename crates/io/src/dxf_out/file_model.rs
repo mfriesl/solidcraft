@@ -188,6 +188,7 @@ impl DxfTextSource {
 pub struct Entity<G> {
     layer: LayerId,
     weight: Option<EntityWeight>,
+    linetype: Option<DxfLinetype>,
     geometry: G,
     source_text: Option<DxfTextSource>,
 }
@@ -198,6 +199,10 @@ impl<G> Entity<G> {
     }
     pub fn weight(&self) -> Option<EntityWeight> {
         self.weight
+    }
+    /// Its own linetype (group 6), or none for its layer's.
+    pub fn linetype(&self) -> Option<DxfLinetype> {
+        self.linetype
     }
     pub fn geometry(&self) -> &G {
         &self.geometry
@@ -425,7 +430,7 @@ impl<G> DxfFile<G> {
             return Err(invalid("source record requires its SketchImport layer"));
         }
         self.source_layer_name(layer)?;
-        Ok(Entity { layer, weight: None, geometry, source_text })
+        Ok(Entity { layer, weight: None, linetype: None, geometry, source_text })
     }
 
     pub(crate) fn push_import_record(&mut self, entity: Entity<G>) -> Result<()> {
@@ -553,6 +558,15 @@ impl<G> DxfFile<G> {
         self.push_with_source(layer, geometry, weight, None)
     }
 
+    /// [`DxfFile::push`], drawn in `linetype` when it has one of its own, over its layer's.
+    pub fn push_in_linetype(&mut self, layer: LayerId, geometry: G, weight: Option<EntityWeight>, linetype: Option<DxfLinetype>) -> Result<usize> {
+        let index = self.push(layer, geometry, weight)?;
+        if let Some(entity) = self.entities.get_mut(index) {
+            entity.linetype = linetype;
+        }
+        Ok(index)
+    }
+
     pub(crate) fn push_with_source(
         &mut self,
         layer: LayerId,
@@ -569,7 +583,7 @@ impl<G> DxfFile<G> {
         }
         self.entities.try_reserve(1).map_err(|_| invalid("DXF entity allocation failed"))?;
         let index = self.entities.len();
-        self.entities.push(Entity { layer, weight, geometry, source_text });
+        self.entities.push(Entity { layer, weight, linetype: None, geometry, source_text });
         Ok(index)
     }
 
@@ -585,7 +599,7 @@ impl<G> DxfFile<G> {
 
     pub fn effective_linetype(&self, index: usize) -> Result<DxfLinetype> {
         let entity = self.entities.get(index).ok_or_else(|| invalid("unknown DXF entity index"))?;
-        Ok(self.layer(entity.layer)?.linetype)
+        entity.linetype.map_or_else(|| Ok(self.layer(entity.layer)?.linetype), Ok)
     }
 }
 

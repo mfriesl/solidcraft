@@ -508,7 +508,8 @@ pub(crate) fn laid_out(
     laid.arrows.clone_from(&arrows);
     let mut marks = Vec::new();
     for ((tip, dir), end) in arrows.iter().zip(&laid.arrow_ends) {
-        let (mark, stop) = terminator(end.of(ends), line_mm).place(*tip, *tip - *dir, line_mm).ok()?;
+        let (mut mark, stop) = terminator(end.of(ends), line_mm).place(*tip, *tip - *dir, line_mm).ok()?;
+        crate::drawing_scene::line_types::name_marks(&mut mark, Pen::Dimension);
         let back = tip.dist(stop);
         if let (Some(stroke), [line]) = (round_stroke.take(), lines.as_mut_slice()) {
             *line = stroke.into_iter().map(|p| turn.on(p)).collect();

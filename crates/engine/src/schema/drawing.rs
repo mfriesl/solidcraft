@@ -72,6 +72,11 @@ pub struct DrawingCreateParams {
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Value")]
     pub line_colours: Option<Value>,
+    /// Line types by layer (the layers of `line_weights`): each `continuous`, `dashed`, `dotted`, `chain`
+    /// or `double_chain`, or `null` for the type each of its lines has without one.
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Value")]
+    pub line_types: Option<Value>,
     /// Whether its views draw tangent edges unless a view chooses: hide or show (the template's when
     /// not given; hide for the built-ins).
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
@@ -181,6 +186,11 @@ pub struct DrawingSetParams {
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Value")]
     pub line_colours: Option<Value>,
+    /// Line types by layer (the layers of `line_weights`): each `continuous`, `dashed`, `dotted`, `chain`
+    /// or `double_chain`, or `null` for the type each of its lines has without one.
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Value")]
+    pub line_types: Option<Value>,
     /// Whether its views draw tangent edges unless a view chooses: hide or show.
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "TangentEdgesParam")]

@@ -900,7 +900,7 @@ pub fn write_dxf_drawing_units(layers: &[DxfLayer], entities: &[DxfEntity], insu
         }
     }
     let layers = layer_list.iter().map(|l| LayerView { name: &l.name, color: l.color, linetype: l.linetype, weight: None });
-    let entities = entities.iter().map(|e| Ok(EntityView { layer: &e.layer, shape: &e.shape, weight: None, source_text: None }));
+    let entities = entities.iter().map(|e| Ok(EntityView { layer: &e.layer, shape: &e.shape, weight: None, linetype: None, source_text: None }));
     write_drawing_views(layers, entities, None, extents.unwrap_or((Vec2::ZERO, Vec2::ZERO)), insunits)
 }
 
@@ -922,6 +922,7 @@ struct EntityView<'a> {
     layer: &'a str,
     shape: &'a DxfShape,
     weight: Option<DxfEntityWeight>,
+    linetype: Option<DxfLinetype>,
     source_text: Option<&'a DxfTextSource>,
 }
 
@@ -1037,6 +1038,7 @@ where
             layer: file.layer(entity.layer())?.name(),
             shape: entity.geometry(),
             weight: entity.weight(),
+            linetype: entity.linetype(),
             source_text: entity.source_text(),
         })
     });
@@ -1436,7 +1438,8 @@ where
         ("Continuous", "Solid line", &[]),
         ("DASHED", "Dashed __ __ __ __ __ __ __ __ __ __", &[12.7, -6.35]),
     ];
-    if layers.clone().any(|l| l.linetype == DxfLinetype::Hidden) {
+    let own_hidden = || entities.clone().any(|e| e.is_ok_and(|e| e.linetype == Some(DxfLinetype::Hidden)));
+    if layers.clone().any(|l| l.linetype == DxfLinetype::Hidden) || own_hidden() {
         linetypes.push(("HIDDEN", "Hidden edges", &[2.0, -1.0]));
     }
     let t = o.table("LTYPE", linetypes.len());
@@ -1559,6 +1562,9 @@ where
         o.code(330, &model);
         o.code(100, "AcDbEntity");
         o.code(8, if e.layer.trim().is_empty() { "0" } else { e.layer });
+        if let Some(linetype) = e.linetype {
+            o.code(6, linetype.name());
+        }
         if let Some(weight) = e.weight {
             o.code(370, weight.group370());
         }

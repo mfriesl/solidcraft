@@ -8,6 +8,9 @@
 //!   for each object: a solid stroke at least three quarters of its wide line is wide (the narrow
 //!   line is half of it). Text is on `TEXT`, fills (arrowheads, solid hatching) on `FILL`. Only the
 //!   layers a sheet uses are declared, in that order.
+//! - **Line types:** a stroke is on the layer of what it shows, and has its layer's linetype. Where the
+//!   drawing gives its layer another line type, the entity names its own: `HIDDEN` for two lengths,
+//!   `DASHED` for more, `Continuous` for none.
 //! - **Weights:** each layer carries its kind's ISO 128 width, and each entity its own stroke width
 //!   as the nearest standard DXF lineweight, so a reader that shows weights shows the sheet's.
 //! - **Curves** go through the one path converter ([`crate::dxf_out::path_shapes`], polyline
@@ -25,7 +28,7 @@
 use cad_values::Seg2;
 use solidcraft_geom::paper::{Item, ObjectKind, Prepared};
 
-use super::{LineRole, dashed_role};
+use super::{LineRole, Shape, by_layer, dashed_role};
 use crate::dxf_out::{
     DxfEntityWeight as EntityWeight, DxfFile, DxfLayerId as LayerId, DxfLinetype, DxfPath, DxfPathStyle, DxfShape,
     DxfStandardWeight as StandardWeight, path_shapes, write_scene_dxf_file,
@@ -84,6 +87,15 @@ fn stroke_layer(width_mm: f64, pattern: Option<usize>, wide_mm: f64, furniture: 
     }
 }
 
+/// The linetype a stroke dashed in `pattern` lengths is drawn in.
+fn linetype(pattern: Option<usize>) -> DxfLinetype {
+    match pattern.map(dashed_role) {
+        None => DxfLinetype::Continuous,
+        Some(LineRole::Hidden) => DxfLinetype::Hidden,
+        Some(_) => DxfLinetype::Dashed,
+    }
+}
+
 /// A stroke width as its entity's weight: the nearest standard lineweight, or the layer's for a
 /// width past the heaviest one.
 fn weight(width_mm: f64) -> Option<EntityWeight> {
@@ -119,6 +131,13 @@ pub fn paper_dxf(scene: &Prepared, wide_mm: &dyn Fn(u64) -> f64) -> Result<(Stri
         }
         Ok(())
     };
+    let push_typed = |file: &mut DxfFile<DxfShape>, layer: LayerId, shapes: Vec<DxfShape>, width_mm: f64, drawn: DxfLinetype| -> Result<()> {
+        let own = Some(drawn).filter(|own| file.layer(layer).is_ok_and(|on| on.linetype() != *own));
+        for shape in shapes {
+            file.push_in_linetype(layer, shape, weight(width_mm), own)?;
+        }
+        Ok(())
+    };
     for group in scene.groups() {
         let wide = wide_mm(group.object);
         if !(wide.is_finite() && wide > 0.0) {
@@ -126,20 +145,20 @@ pub fn paper_dxf(scene: &Prepared, wide_mm: &dyn Fn(u64) -> f64) -> Result<(Stri
         }
         for item in &group.items {
             match item {
-                Item::Stroke { path, closed, width_mm, pattern, .. } => {
+                Item::Stroke { path, closed, width_mm, pattern, layer: named } => {
                     pieces = pieces.saturating_add(path.len());
-                    let on = layer(
-                        &mut file,
-                        stroke_layer(*width_mm, pattern.as_ref().map(|p| p.lengths_mm.len()), wide, is_furniture(group.kind)),
-                        wide,
-                    )?;
+                    let shows = match by_layer(group.kind, item.into(), *named) {
+                        Shape::Stroke { dashes } => dashes,
+                        _ => None,
+                    };
+                    let on = layer(&mut file, stroke_layer(*width_mm, shows, wide, is_furniture(group.kind)), wide)?;
                     let shapes = if *closed {
                         let lp = cad_values::Loop2 { segs: path.clone() };
                         path_shapes(DxfPath::Closed(&lp), DxfPathStyle::Polyline)?
                     } else {
                         path_shapes(DxfPath::Open(path), DxfPathStyle::Polyline)?
                     };
-                    push(&mut file, on, shapes, weight(*width_mm))?;
+                    push_typed(&mut file, on, shapes, *width_mm, linetype(pattern.as_ref().map(|p| p.lengths_mm.len())))?;
                 }
                 Item::Fill { region } => {
                     let on = layer(&mut file, Layer::Fill, wide)?;

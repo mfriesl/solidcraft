@@ -158,6 +158,31 @@ pub fn line_role(kind: ObjectKind, shape: Shape) -> LineRole {
     }
 }
 
+/// `shape` with the dashes that say what it shows, for a stroke that names the layer it is `on`: a
+/// drawing may give a layer another line type, so its own dashes no longer say it. A hidden edge drawn
+/// continuous is still a hidden edge, and a visible one drawn dashed still a visible one. A sketch's or
+/// a symbol's line is what it looks like, whatever layer it is put on.
+pub(crate) fn by_layer(kind: ObjectKind, shape: Shape, on: Option<Layer>) -> Shape {
+    let (Shape::Stroke { dashes }, Some(Layer::Pen(pen))) = (shape, on) else { return shape };
+    if matches!(
+        kind,
+        ObjectKind::Sketch | ObjectKind::PlacedSymbol | ObjectKind::FeatureFrame | ObjectKind::DatumFeature | ObjectKind::WeldAnnotation
+    ) {
+        return shape;
+    }
+    Shape::Stroke {
+        dashes: match pen {
+            Pen::Hidden => Some(2),
+            Pen::Centre => Some(4),
+            // An overlay's phantom lines are chain lines on the reference parts' layer.
+            Pen::Reference => dashes.filter(|lengths| *lengths > 2),
+            // A cutting line is a chain line, its ends and turns solid.
+            Pen::SectionLine => dashes.map(|_| 4),
+            _ => None,
+        },
+    }
+}
+
 /// The layer of a `shape` in a group of `kind`, whose colour a drawing may set (#33220): the one its
 /// stroke is `on`, else what the kind and the dashes say. None for what no layer holds: pictures
 /// and an export's stamp. Every kind is named, as in
@@ -231,7 +256,7 @@ impl MarkInk {
     /// layer gives only the drawing's own colour: without one, a sketch's line put on another layer
     /// keeps the colour it had before layers had colours.
     pub fn new(kind: ObjectKind, shape: Shape, on: Option<Layer>) -> MarkInk {
-        MarkInk { role: line_role(kind, shape), layer: layer(kind, shape, on) }
+        MarkInk { role: line_role(kind, by_layer(kind, shape, on)), layer: layer(kind, shape, on) }
     }
 
     /// `item`'s in a group of `kind`.

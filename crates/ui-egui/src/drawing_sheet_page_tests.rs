@@ -8852,6 +8852,45 @@ fn every_layer_of_lines_takes_a_weight_in_drawing_settings() {
     }
 }
 
+/// Drawing Settings lists the line types for each layer of lines: one picked is one undo step, the
+/// list shows it, and Automatic takes it off. Words and fills have no list.
+#[test]
+fn a_layers_line_type_is_picked_in_drawing_settings() {
+    use solidcraft_engine::geom::paper::line::{LineType, Pen};
+    let mut h = crate::scenario::Harness::new();
+    h.app.home.open = false;
+    h.call("ui.resize", json!({"width": 1400, "height": 1600}));
+    h.app.run("solid.box", json!({"length": 40, "width": 20, "height": 3})).unwrap();
+    crate::drawing_workspace::enter(&mut h.app, true).unwrap();
+    h.frames(4);
+    h.app.run("drawing.create", json!({})).unwrap();
+    crate::toolbar::run_file_row(&mut h.app, "drawing.set");
+    h.frames(3);
+    let state = |h: &crate::scenario::Harness, pen| (h.app.session.drawing("test").unwrap().line_types.get(pen), h.app.session.undo.len());
+    let pick = |h: &mut crate::scenario::Harness, pen: Pen, key: &str| {
+        let (label, column) = (format!("ui.drawing_settings.layer_{}", pen.name()), solidcraft_ui_text::tr_by_id("ui.drawing_settings.column_type"));
+        let list = format!("dialog:{}: {column}", solidcraft_ui_text::tr_by_id(&label));
+        for handle in [list, format!("dialog:list:drawing_settings_line_type:{}:{key}", pen.name())] {
+            h.step(&json!({"click": {"handle": handle}})).unwrap_or_else(|e| panic!("{handle}: {e}"));
+            h.frames(3);
+        }
+    };
+    let steps = state(&h, Pen::Hidden).1;
+    pick(&mut h, Pen::Hidden, "continuous");
+    assert_eq!(state(&h, Pen::Hidden), (Some(LineType::Continuous), steps + 1));
+    pick(&mut h, Pen::Hidden, "continuous");
+    assert_eq!(state(&h, Pen::Hidden).1, steps + 1, "what it has already is no change");
+    pick(&mut h, Pen::Table, "double_chain");
+    assert_eq!(state(&h, Pen::Table), (Some(LineType::DoubleChain), steps + 2));
+    pick(&mut h, Pen::Hidden, "automatic");
+    assert_eq!((state(&h, Pen::Hidden), state(&h, Pen::Table).0), ((None, steps + 3), Some(LineType::DoubleChain)));
+    let column = solidcraft_ui_text::tr_by_id("ui.drawing_settings.column_type");
+    for id in ["ui.drawing_settings.layer_text", "ui.drawing_settings.layer_sketch_fill"] {
+        let list = format!("dialog:{}: {column}", solidcraft_ui_text::tr_by_id(id));
+        assert!(crate::scenario::handle_at(&list).is_none(), "{list}");
+    }
+}
+
 /// Every colour a path or mesh in `shapes` is painted in, in paint order.
 fn painted_colours(shapes: &[egui::epaint::ClippedShape]) -> Vec<Color32> {
     fn walk(shape: &egui::Shape, out: &mut Vec<Color32>) {

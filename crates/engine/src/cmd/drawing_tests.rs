@@ -1271,6 +1271,142 @@ fn line_colours_are_set_by_layer_saved_and_exported() {
     }
 }
 
+/// `drawing.set` lays a drawing's line types over the ones it has, one undo step; the design and a
+/// template keep them, and every export draws in them. Cleared, a file is as it was.
+#[test]
+fn line_types_are_set_by_layer_saved_and_exported() {
+    let folder = Folder::new("drawing-line-types");
+    let mut s = design();
+    run(&mut s, "drawing.create", json!({"template": "iso-a3-part"}));
+    run(&mut s, "drawing.view.base", json!({"sheet": "Sheet 1", "view": "front", "scale": "1:1", "position_mm": [150, 150]}));
+    let svg = |s: &mut Session| run(s, "drawing.export", json!({"sheet": "Sheet 1"}))["svg"].as_str().unwrap().to_string();
+    let before = svg(&mut s);
+    let steps = s.undo.len();
+    let set = run(&mut s, "drawing.set", json!({"line_types": {"visible": "dashed", "table": "dotted"}}));
+    assert_eq!((s.undo.len(), &set["line_types"]), (steps + 1, &json!({"visible": "dashed", "table": "dotted"})));
+    let dashed = svg(&mut s);
+    assert!(dashed != before, "the file draws in them");
+    run(&mut s, "edit.undo", json!({}));
+    assert!(svg(&mut s) == before, "undone, it is as it was");
+    run(&mut s, "edit.redo", json!({}));
+    assert!(svg(&mut s) == dashed);
+    let chosen = s.doc.drawings[0].line_types;
+    run(&mut s, "drawing.set", json!({"line_types": null}));
+    assert!(svg(&mut s) == before, "cleared, it is as it was");
+    run(&mut s, "drawing.set", json!({"line_types": chosen}));
+
+    run(&mut s, "file.save", json!({"path": folder.path("plate.solidcraft")}));
+    let mut opened = Session::default();
+    run(&mut opened, "doc.open", json!({"path": folder.path("plate.solidcraft")}));
+    assert_eq!(opened.doc.drawings[0].line_types, s.doc.drawings[0].line_types);
+    run(&mut s, "drawing.template.save", json!({"path": folder.path("shop.scdwgt")}));
+    let made = run(
+        &mut design(),
+        "drawing.create",
+        json!({"template": folder.path("shop.scdwgt"), "line_types": {"visible": null, "centre": "continuous"}}),
+    );
+    assert_eq!(made["line_types"], json!({"centre": "continuous", "table": "dotted"}));
+
+    run(&mut s, "drawing.set", json!({"line_types": {"visible": null}}));
+    assert_eq!(run(&mut s, "drawing.inspect", json!({}))["line_types"], json!({"table": "dotted"}));
+    run(&mut s, "drawing.set", json!({"line_types": null}));
+    assert_eq!(run(&mut s, "drawing.inspect", json!({}))["line_types"], json!({}));
+    for (bad, why) in [
+        (json!({"border": "dashed"}), "`border`"),
+        (json!({"text": "dashed"}), "`text`"),
+        (json!({"visible": "wavy"}), "`line_types.visible` must be one of"),
+        (json!({"visible": 2}), "`line_types.visible` must be one of"),
+        (json!("dashed"), "must be an object"),
+    ] {
+        let refusal = refused(&mut s, "drawing.set", json!({"line_types": bad}));
+        assert!(refusal.contains(why), "{bad}: {refusal}");
+    }
+}
+
+/// A layer's line type changes the lines on that layer and no others: a line's lengths follow its line
+/// group, and an arrowhead, a cutting line's ends and the projection symbol keep their form.
+#[test]
+fn a_layers_line_type_breaks_up_its_lines_and_no_others() {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 100, "width": 50, "height": 20, "body_name": "Block"}));
+    run(
+        &mut s,
+        "solid.cylinder",
+        json!({"radius": 6, "height": 22, "base": [40, 25, -1], "axis": "Z", "operation": "cut", "targets": ["Block"], "name": "Hole"}),
+    );
+    let sheet = run(&mut s, "drawing.create", json!({"template": "iso-a3-part"}))["sheets"][0]["id"].clone();
+    let front = run(&mut s, "drawing.view.base", json!({"sheet": sheet, "view": "front", "scale": "1:1", "position_mm": [100, 200]}))["view"].clone();
+    run(&mut s, "drawing.view.edit", json!({"view": front, "set": {"visual_style": "visible_hidden"}}));
+    run(&mut s, "drawing.center_line.add", json!({"view": front, "a": [0, 0, 0], "b": [100, 0, 0], "overshoot_mm": 2}));
+    run(&mut s, "drawing.dimension.add", json!({"view": front, "kind": {"length": {"edge": [50, 0, 20]}}}));
+    run(&mut s, "drawing.note.add", json!({"anchor": {"edge": {"view": front, "edge": [50, 0, 20]}}, "at": [30, 30], "content": "Break"}));
+    let top = run(&mut s, "drawing.view.base", json!({"sheet": sheet, "view": "top", "scale": "1:1", "position_mm": [100, 100]}))["view"].clone();
+    let line = json!({"kind": "full", "points": [[-10.0, 25.0], [110.0, 25.0]], "arrows": "right"});
+    run(&mut s, "drawing.view.section", json!({"parent": top, "line": line, "place": {"at": [300.0, 150.0]}}));
+
+    // How many strokes of each kind of group are broken up in which lengths, in hundredths of a millimetre.
+    type Found = BTreeMap<(String, Vec<i64>), usize>;
+    let found = |s: &mut Session| -> Found {
+        let reply = run(s, "drawing.scene", json!({"sheet": sheet}));
+        let mut out = Found::new();
+        for group in reply["scene"]["groups"].as_array().unwrap() {
+            for item in group["items"].as_array().unwrap().iter().filter(|item| item["kind"] == "stroke") {
+                let lengths = item["pattern"]["lengths_mm"].as_array().cloned().unwrap_or_default();
+                let lengths = lengths.iter().map(|mm| (mm.as_f64().unwrap() * 100.0).round() as i64).collect();
+                *out.entry((group["kind"].as_str().unwrap().to_string(), lengths)).or_default() += 1;
+            }
+        }
+        out
+    };
+    let kinds = |found: &Found, lengths: &[i64]| -> BTreeSet<String> {
+        found.keys().filter(|(_, own)| own == lengths).map(|(kind, _)| kind.clone()).collect()
+    };
+    let changed = |a: &Found, b: &Found| -> BTreeSet<String> {
+        a.iter()
+            .filter(|(key, n)| b.get(key) != Some(n))
+            .chain(b.iter().filter(|(key, n)| a.get(key) != Some(n)))
+            .map(|((kind, _), _)| kind.clone())
+            .collect()
+    };
+    let set = |kinds: &[&str]| -> BTreeSet<String> { kinds.iter().map(|kind| kind.to_string()).collect() };
+    let before = found(&mut s);
+    assert_eq!(kinds(&before, &[300, 75]), set(&["view"]), "hidden edges: {before:?}");
+    for (types, lengths, on) in [
+        (json!({"visible": "dashed"}), &[600, 150][..], &["view"][..]),
+        (json!({"hidden": "continuous"}), &[], &["view"]),
+        (json!({"centre": "double_chain"}), &[600, 75, 13, 75, 13, 75], &["centre_line"]),
+        (json!({"dimension": "dotted"}), &[13, 75], &["dimension"]),
+        (json!({"notes": "dashed"}), &[300, 75], &["note"]),
+        (json!({"title_block": "dashed"}), &[600, 150], &["drawing_border", "title_block"]),
+    ] {
+        run(&mut s, "drawing.set", json!({"line_types": types}));
+        let now = found(&mut s);
+        assert_eq!(changed(&before, &now), set(on), "{types}");
+        assert!(kinds(&now, lengths).is_superset(&set(on)), "{types}: {now:?}");
+        run(&mut s, "drawing.set", json!({"line_types": null}));
+        assert!(found(&mut s) == before, "{types} cleared");
+    }
+    // The type a layer's lines have anyway changes nothing.
+    run(&mut s, "drawing.set", json!({"line_types": {"hidden": "dashed"}}));
+    assert!(found(&mut s) == before, "hidden edges are dashed already");
+
+    // A cutting line turns solid, and dashed again, between ends that stay solid.
+    let solid = |found: &Found| found.iter().filter(|((kind, own), _)| kind == "view_label" && own.is_empty()).map(|(_, n)| n).sum::<usize>();
+    let ends = solid(&before);
+    run(&mut s, "drawing.set", json!({"line_types": {"section_line": "dashed"}}));
+    let dashed = found(&mut s);
+    assert_eq!((changed(&before, &dashed), solid(&dashed)), (set(&["view_label"]), ends), "{dashed:?}");
+    run(&mut s, "drawing.set", json!({"line_types": {"section_line": "continuous"}}));
+    assert!(solid(&found(&mut s)) > ends);
+
+    // The lengths follow the line group; the layer's own weight leaves them.
+    run(&mut s, "drawing.set", json!({"line_types": {"section_line": null, "visible": "dashed"}, "line_weights": {"visible": 0.2}}));
+    assert!(!kinds(&found(&mut s), &[600, 150]).is_empty());
+    run(&mut s, "drawing.sheet.set", json!({"sheet": sheet, "line_group": "0.7"}));
+    assert!(!kinds(&found(&mut s), &[840, 210]).is_empty());
+}
+
 /// Picking ANSI B paper does not change the template's line group. An explicit group still wins.
 #[test]
 fn ansi_paper_keeps_the_template_line_group() {

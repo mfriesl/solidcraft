@@ -18,7 +18,7 @@ use solidcraft_doc::drawing::view::{Cut, ResolvedView};
 use solidcraft_feature_drawing::{detail_window, drawing_centre_mark};
 use solidcraft_geom::Aabb2;
 use solidcraft_geom::drawing_view::ViewFrame;
-use solidcraft_geom::paper::line::{LineGroup, LineKind, Pen, Pens};
+use solidcraft_geom::paper::line::{LineGroup, LineKind, LineType, Pen, Pens};
 use solidcraft_geom::paper::text::Font;
 use solidcraft_geom::paper::{Dashes, Group, Item, ObjectKind};
 use solidcraft_geom::prelude::*;
@@ -843,13 +843,7 @@ pub(super) fn stroke(line: cad_values::Seg2, pens: Pens, iso: bool) -> Item {
 
 /// The chain line's dashes, with a long dash centred on the path's midpoint.
 fn chain(length: f64, group: LineGroup, iso: bool) -> Dashes {
-    if iso {
-        return drawing_view::chain_line(1, group, length);
-    }
-    let width_mm = LineKind::Centre.width_mm(group);
-    let long = 20.0 * width_mm;
-    let lengths_mm = vec![long, 3.0 * width_mm, width_mm, 3.0 * width_mm];
-    drawing_view::centred_dashes(lengths_mm, length)
+    drawing_view::centred_dashes(LineType::Chain.lengths_mm(LineKind::Centre.width_mm(group), iso), length)
 }
 
 /// Apply the same sheet obstacles to manual and automatic centre strokes at assembly time.

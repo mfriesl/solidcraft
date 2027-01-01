@@ -13,7 +13,7 @@ use cad_values::{Plane, Seg2, Vec2, Vec3};
 use solidcraft_doc::Mat;
 use solidcraft_doc::drawing::thread_lines::ThreadStroke;
 use solidcraft_geom::drawing_view::ViewFrame;
-use solidcraft_geom::paper::line::{Layer, LineGroup, LineKind, Pen, Pens, Weight};
+use solidcraft_geom::paper::line::{Layer, LineGroup, LineKind, LineType, Pen, Pens, Weight};
 use solidcraft_geom::paper::{Dashes, Grid, Group, Item, MAX_COORDINATE_MM, MAX_RECORDS, MAX_SIDE_MM, ObjectKind};
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::section::CurveAccuracy;
@@ -494,20 +494,7 @@ pub fn paper_lines(lines: &Lines, object: u64, pens: impl Into<Pens>) -> (Group,
                 // A source can retain adjacent hidden pieces after tiny visibility islands are
                 // absorbed. Keep their dashes continuous while retaining each stroke's owner.
                 if let Item::Stroke { path, closed, pattern: Some(pattern), .. } = &mut item {
-                    // The finest shared paper grid may give two HLR seam endpoints
-                    // the same printed cell. Carry phase only; keep both points as made.
-                    let ends = path.first().zip(path.last()).map(|(first, last)| [first.start(), last.end()]);
-                    if let Some(ends) = ends {
-                        let same_cell = phase.end().is_some_and(|previous| {
-                            Grid::NANOMETRE.point(previous).ok().zip(Grid::NANOMETRE.point(ends[0]).ok()).is_some_and(|(a, b)| a == b)
-                        });
-                        // Invalid input keeps the original stroke for scene validation; it never
-                        // disappears merely because a phase cannot be carried to the next piece.
-                        pattern.phase_mm =
-                            phase.advance(ends, *closed, path.iter().map(Seg2::length), &pattern.lengths_mm, EPS, same_cell).unwrap_or(0.0);
-                    } else {
-                        phase.reset();
-                    }
+                    carry_dashes(&mut phase, path, *closed, pattern);
                 } else {
                     phase.reset();
                 }
@@ -548,16 +535,29 @@ pub fn paper_lines(lines: &Lines, object: u64, pens: impl Into<Pens>) -> (Group,
     (Group { object, kind: ObjectKind::View, items }, drew)
 }
 
+/// Starts `pattern` where `phase` left the piece before it, when this one, `path`, goes on from its
+/// end, and moves `phase` past it.
+pub(crate) fn carry_dashes(phase: &mut cad_geom::path::DashPhase, path: &[Seg2], closed: bool, pattern: &mut Dashes) {
+    let Some(ends) = path.first().zip(path.last()).map(|(first, last)| [first.start(), last.end()]) else {
+        phase.reset();
+        return;
+    };
+    // The finest shared paper grid may give two HLR seam endpoints
+    // the same printed cell. Carry phase only; keep both points as made.
+    let same_cell = phase
+        .end()
+        .is_some_and(|previous| Grid::NANOMETRE.point(previous).ok().zip(Grid::NANOMETRE.point(ends[0]).ok()).is_some_and(|(a, b)| a == b));
+    // Invalid input keeps the original stroke for scene validation; it never
+    // disappears merely because a phase cannot be carried to the next piece.
+    pattern.phase_mm = phase.advance(ends, closed, path.iter().map(Seg2::length), &pattern.lengths_mm, EPS, same_cell).unwrap_or(0.0);
+}
+
 /// ISO 128-20's narrow long-dashed dotted lines in line `group`, with its Table 3 lengths: a long dash
 /// of 24 widths of the narrow line, then `dots` dots of half a width, each after a gap of 3, and a gap
 /// of 3 to end. One dot is ISO 128 type 04; two, type 05.
 pub(super) fn chain_dashes_mm(dots: usize, group: LineGroup) -> Vec<f64> {
-    let d = LineKind::Thin.width_mm(group);
-    let mut lengths = vec![24.0 * d, 3.0 * d];
-    for _ in 0..dots {
-        lengths.extend([0.5 * d, 3.0 * d]);
-    }
-    lengths
+    let of = if dots > 1 { LineType::DoubleChain } else { LineType::Chain };
+    of.lengths_mm(LineKind::Thin.width_mm(group), true)
 }
 
 /// A chain line `length_mm` long with `dots` dots in line `group` ([`chain_dashes_mm`]), its pattern

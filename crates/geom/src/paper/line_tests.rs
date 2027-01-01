@@ -165,3 +165,37 @@ fn layer_colours_are_saved_by_name() {
         assert!(serde_json::from_value::<LayerColours>(bad.clone()).is_err(), "{bad}");
     }
 }
+
+/// Line types are saved by layer and type name, only the layers set (#33220); a name that is no layer
+/// or no type is refused. Each type's lengths are ISO 128-20's, and where a layer already has the
+/// type they are the lengths it has.
+#[test]
+fn line_types_are_saved_by_name_and_measured_in_line_widths() {
+    let mut types = LineTypes::default();
+    assert!(types.is_empty() && serde_json::to_value(types).unwrap() == serde_json::json!({}));
+    for (i, &pen) in Pen::ALL.iter().enumerate() {
+        types.set(pen, LineType::ALL.get(i % LineType::ALL.len()).copied());
+    }
+    let saved = serde_json::to_value(types).unwrap();
+    assert_eq!((&saved["visible"], &saved["dimension"]), (&serde_json::json!("continuous"), &serde_json::json!("double_chain")));
+    assert_eq!(serde_json::from_value::<LineTypes>(saved).unwrap(), types);
+    for &pen in Pen::ALL {
+        types.set(pen, None);
+    }
+    assert!(types.is_empty());
+    for bad in [serde_json::json!({"text": "dashed"}), serde_json::json!({"visible": "wavy"}), serde_json::json!({"visible": null})] {
+        assert!(serde_json::from_value::<LineTypes>(bad.clone()).is_err(), "{bad}");
+    }
+    for &of in LineType::ALL {
+        assert_eq!((LineType::named(of.name()), serde_json::to_value(of).unwrap()), (Some(of), serde_json::json!(of.name())));
+    }
+
+    let group = LineGroup::Mm0_7;
+    let hidden = LineKind::Hidden.width_mm(group);
+    assert_eq!(LineType::Dashed.lengths_mm(hidden, true), LineKind::Hidden.dashes_mm(group).unwrap());
+    assert!(LineType::Continuous.lengths_mm(0.5, true).is_empty());
+    assert_eq!(LineType::Dotted.lengths_mm(0.5, true), [0.25, 1.5]);
+    assert_eq!(LineType::Chain.lengths_mm(0.5, true), [12.0, 1.5, 0.25, 1.5]);
+    assert_eq!(LineType::Chain.lengths_mm(0.5, false), [10.0, 1.5, 0.5, 1.5]);
+    assert_eq!(LineType::DoubleChain.lengths_mm(0.5, true), [12.0, 1.5, 0.25, 1.5, 0.25, 1.5]);
+}

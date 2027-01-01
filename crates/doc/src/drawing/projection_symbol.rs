@@ -13,7 +13,7 @@
 
 use cad_values::{Loop2, Seg2, Vec2};
 use solidcraft_geom::cell::Projection;
-use solidcraft_geom::paper::line::{LineGroup, LineKind};
+use solidcraft_geom::paper::line::{Layer, LineGroup, LineKind, Pen};
 use solidcraft_geom::paper::{Dashes, Group, Item};
 use solidcraft_geom::title_block::TitleBlockLayout;
 
@@ -30,7 +30,15 @@ pub fn title_block_paper_in_line_group(layout: &TitleBlockLayout, object: u64, p
     for cell in &layout.cells {
         if let Some(h) = cell.symbol_mm {
             let width_mm = line_group.map_or(h / 20.0, |group| LineKind::Centre.width_mm(group));
-            group.items.extend(projection_symbol_with_centre_width(projection, h, cell.value_box.center(), width_mm));
+            let mut symbol = projection_symbol_with_centre_width(projection, h, cell.value_box.center(), width_mm);
+            // Its outlines name their layer, which marks them as the symbol's: a line type set for the
+            // title block's lines leaves the symbol as its standard draws it.
+            for item in &mut symbol {
+                if let Item::Stroke { pattern: None, layer, .. } = item {
+                    *layer = Some(Layer::Pen(Pen::TitleBlock));
+                }
+            }
+            group.items.extend(symbol);
         }
     }
     group

@@ -10,12 +10,14 @@
 
 use solidcraft_doc::drawing::balloon::Balloon;
 use solidcraft_geom::paper::annotate::{EndStyle, Leader};
+use solidcraft_geom::paper::line::Pen;
 use solidcraft_geom::paper::{Group, Item, ObjectKind};
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::api::record::{Loop2, Vec2};
 use solidcraft_sketch::{PaperFonts, TextStyle};
 
 use crate::drawing_dimension_paper::{GAP_MM, Layout, LineRole, OnPaper, TEXT_MM, Text, placed, terminator, text_box};
+use crate::drawing_scene::line_types::name_marks;
 
 /// A balloon's radius, or more when its number needs it.
 const RADIUS_MM: f64 = 5.0;
@@ -55,7 +57,9 @@ fn leader(tip: Vec2, centre: Vec2, radius: f64, line_mm: f64, style: EndStyle) -
     }
     let dir = (tip - centre).normalized()?;
     let rim = centre + dir * radius;
-    let items = Leader { points: vec![tip, rim], landing_mm: None, terminator: terminator(style, line_mm), width_mm: line_mm }.items().ok()?;
+    let mut items = Leader { points: vec![tip, rim], landing_mm: None, terminator: terminator(style, line_mm), width_mm: line_mm }.items().ok()?;
+    // Past the leader's line, its end mark.
+    name_marks(items.iter_mut().skip(1), Pen::Notes);
     Some((items, rim, dir))
 }
 

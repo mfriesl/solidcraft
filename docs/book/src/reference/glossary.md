@@ -485,8 +485,8 @@ is set in one place.
 SolidCraft decides which layer each line belongs to; a person can't add one or move a line to
 another.
 
-- **In SolidCraft:** the **Layer** column in Drawing Settings; the keys of `line_colours` and
-  `line_weights` of `drawing.set`, such as `hidden` or `title_block`.
+- **In SolidCraft:** the **Layer** column in Drawing Settings; the keys of `line_colours`,
+  `line_types` and `line_weights` of `drawing.set`, such as `hidden` or `title_block`.
 - **Don't use:** pen, line style, level.
 - **Elsewhere:** layer, line type.
 - **For translators:** not a layer of material or of a render appearance.
@@ -906,6 +906,18 @@ as wide (ISO 128). A drawing has one, and a sheet or a view may choose another.
 - **Don't use:** line weight, pen, line thickness.
 - **Elsewhere:** line group, line width group.
 - **For translators:** a set of widths named by one number; not a group of lines on the sheet.
+
+### line type
+
+How one *drawing layer*'s lines are broken up on the sheet: continuous, dashed, dotted, chain or
+double chain, set over the one each line has by what it shows.
+
+- **In SolidCraft:** `line_types` of `drawing.create` and `drawing.set`, one of `continuous`,
+  `dashed`, `dotted`, `chain` or `double_chain` for a layer; the **Line type** column in Drawing
+  Settings.
+- **Don't use:** line style, line pattern, dash style.
+- **Elsewhere:** linetype, line style, line font.
+- **For translators:** the pattern of dashes, not what the line stands for.
 
 ### line weight
 

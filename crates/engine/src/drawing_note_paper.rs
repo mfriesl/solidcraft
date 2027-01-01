@@ -22,11 +22,13 @@ use solidcraft_geom::Aabb2;
 use solidcraft_geom::cell::HAlign;
 use solidcraft_geom::drawing_view::ViewFrame;
 use solidcraft_geom::paper::annotate::{EndStyle, LANDING_PER_LINE_WIDTH, Leader};
+use solidcraft_geom::paper::line::Pen;
 use solidcraft_geom::paper::{Group, Item, ObjectKind};
 use solidcraft_geom::prelude::*;
 use solidcraft_sketch::{PaperFonts, TextAlign, TextStyle};
 
 use crate::drawing_dimension_paper::{GAP_MM, Layout, LineRole, OnPaper, TEXT_MM, Text, Turn, placed, terminator};
+use crate::drawing_scene::line_types::name_marks;
 
 /// `note`, reading `text` (its content with its fields read), at its place (from its sheet's corner,
 /// or from its view's centre as its view's lines are), in lines `line_mm` wide, a leader ending at
@@ -175,7 +177,9 @@ fn leader(tip: Vec2, centre: Vec2, turn: Turn, half: Vec2, line_mm: f64, ends: E
         let way = if seen.x < centre.x { 1.0 } else { -1.0 };
         (std::iter::once(tip).chain([Some(end), landing_mm.map(|mm| end + way * mm)].into_iter().flatten().map(on_paper)).collect(), None)
     };
-    let items = Leader { points, landing_mm: level_landing, terminator: terminator(ends, line_mm), width_mm: line_mm }.items().ok()?;
+    let mut items = Leader { points, landing_mm: level_landing, terminator: terminator(ends, line_mm), width_mm: line_mm }.items().ok()?;
+    // Past the leader's line, its end mark.
+    name_marks(items.iter_mut().skip(1), Pen::Notes);
     *side |= landing_mm.is_some();
     Some(items)
 }

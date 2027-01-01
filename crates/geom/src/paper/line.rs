@@ -357,6 +357,106 @@ impl LineWeights {
     }
 }
 
+/// A type of line (ISO 128-20): its dashes, gaps and dots. Saved and asked for by its name in lower
+/// case (`double_chain`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LineType {
+    /// One unbroken line (type 01).
+    Continuous,
+    /// Dashes (type 02), as a hidden edge is drawn.
+    Dashed,
+    /// Dots (type 07).
+    Dotted,
+    /// A long dash and a dot in turn (type 04), as a centre line is drawn.
+    Chain,
+    /// A long dash and two dots in turn (type 05), as a phantom line is drawn.
+    DoubleChain,
+}
+
+impl LineType {
+    /// Every type, in the order a drawing lists them.
+    pub const ALL: &'static [LineType] = &[LineType::Continuous, LineType::Dashed, LineType::Dotted, LineType::Chain, LineType::DoubleChain];
+
+    /// The name it is saved and asked for by.
+    pub const fn name(self) -> &'static str {
+        match self {
+            LineType::Continuous => "continuous",
+            LineType::Dashed => "dashed",
+            LineType::Dotted => "dotted",
+            LineType::Chain => "chain",
+            LineType::DoubleChain => "double_chain",
+        }
+    }
+
+    /// The type named `name`.
+    pub fn named(name: &str) -> Option<LineType> {
+        LineType::ALL.iter().copied().find(|of| of.name() == name)
+    }
+
+    /// Its dash and gap lengths in turn for a line `width_mm` wide, in millimetres; none for a
+    /// continuous line. They are ISO 128-20's (Table 3): a dash of 12 widths, a long one of 24, a dot
+    /// of half a width and a gap of 3. Without `iso` a chain line has a shorter long dash and a short
+    /// dash for its dot, as the centre lines of a sheet that isn't ISO's have.
+    pub fn lengths_mm(self, width_mm: f64, iso: bool) -> Vec<f64> {
+        let widths: &[f64] = match self {
+            LineType::Continuous => &[],
+            LineType::Dashed => &[12.0, 3.0],
+            LineType::Dotted => &[0.5, 3.0],
+            LineType::Chain if iso => &[24.0, 3.0, 0.5, 3.0],
+            LineType::Chain => &[20.0, 3.0, 1.0, 3.0],
+            LineType::DoubleChain => &[24.0, 3.0, 0.5, 3.0, 0.5, 3.0],
+        };
+        widths.iter().map(|widths| widths * width_mm).collect()
+    }
+}
+
+/// The line types a drawing sets, by layer of lines (#33220). A layer with none draws each of its
+/// lines in the type the line has by what it shows. Saved as an object of the layers set:
+/// `{"reference": "double_chain"}`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(from = "BTreeMap<Pen, LineType>", into = "BTreeMap<Pen, LineType>")]
+pub struct LineTypes([Option<LineType>; Pen::ALL.len()]);
+
+impl LineTypes {
+    /// Whether it sets no layer's line type.
+    pub fn is_empty(&self) -> bool {
+        *self == LineTypes::default()
+    }
+
+    fn slot(pen: Pen) -> Option<usize> {
+        Pen::ALL.iter().position(|of| *of == pen)
+    }
+
+    /// The type it sets for `pen`, if any.
+    pub fn get(&self, pen: Pen) -> Option<LineType> {
+        LineTypes::slot(pen).and_then(|at| self.0.get(at).copied()).flatten()
+    }
+
+    /// Sets (or, with none, clears) `pen`'s type.
+    pub fn set(&mut self, pen: Pen, line_type: Option<LineType>) {
+        if let Some(slot) = LineTypes::slot(pen).and_then(|at| self.0.get_mut(at)) {
+            *slot = line_type;
+        }
+    }
+}
+
+impl From<BTreeMap<Pen, LineType>> for LineTypes {
+    fn from(saved: BTreeMap<Pen, LineType>) -> LineTypes {
+        let mut out = LineTypes::default();
+        for (pen, line_type) in saved {
+            out.set(pen, Some(line_type));
+        }
+        out
+    }
+}
+
+impl From<LineTypes> for BTreeMap<Pen, LineType> {
+    fn from(types: LineTypes) -> Self {
+        Pen::ALL.iter().filter_map(|&pen| Some((pen, types.get(pen)?))).collect()
+    }
+}
+
 /// The layers of a drawing, whose colours it sets (#33220): the layers of lines, and what else a sheet
 /// draws. Saved and asked for by [`Layer::name`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
